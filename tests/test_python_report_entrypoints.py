@@ -115,6 +115,38 @@ with mock.patch("lib.report_cli.ensure_runtime", side_effect=AssertionError("boo
     assert completed.returncode == 0, completed.stderr
 
 
+def test_report_runtime_makes_math_libraries_single_threaded():
+    """Each report process would otherwise start a BLAS thread per CPU.
+
+    With the report pool's workers that exceeded a login node's per-user
+    process limit and killed workers (BrokenProcessPool).
+    """
+    code = """
+import multiprocessing
+import os
+import sys
+from unittest import mock
+sys.path.insert(0, sys.argv[1])
+from lib import report_cli
+with mock.patch("lib.report_cli.ensure_runtime"):
+    report_cli.prepare_report_runtime(sys.argv[0], report_cli.extract_filesystem_parser)
+names = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
+context = multiprocessing.get_context("spawn")
+with context.Pool(1) as pool:
+    print(pool.apply(os.getenv, ("OPENBLAS_NUM_THREADS",)))
+print(",".join(os.environ[name] for name in names))
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", code, str(_REPO_ROOT)],
+        env={**os.environ, "OPENBLAS_NUM_THREADS": "64", "OMP_NUM_THREADS": "64"},
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.split() == ["1", "1,1,1"]
+
+
 @pytest.fixture(name="sinfo_checkout")
 def sinfo_checkout_fixture(cli_checkout, tmp_path):
     binary_directory = tmp_path / "binaries"

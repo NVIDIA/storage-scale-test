@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
+import os
 
 from lib.python_bootstrap import ensure_runtime
 
@@ -29,12 +30,28 @@ from lib.filesystem_report_options import (
 from lib.project_version import add_version_argument, exit_for_information
 from lib.reporting_common import add_common_report_arguments
 
+# Reports gain nothing from threaded BLAS, and each report process would
+# start one thread per CPU on import: with up to 8 pool workers that exceeds
+# login nodes' per-user process limits (RLIMIT_NPROC), killing workers.
+_SINGLE_THREAD_MATH_ENV = (
+    "OPENBLAS_NUM_THREADS",
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+)
+
+
+def limit_math_threads() -> None:
+    """Make numpy, and the report pool workers that inherit this, single-threaded."""
+    for name in _SINGLE_THREAD_MATH_ENV:
+        os.environ[name] = "1"
+
 
 def prepare_report_runtime(
     script_path: str, parser_factory: Callable[[], argparse.ArgumentParser]
 ) -> None:
     """Serve informational options before provisioning any runtime dependencies."""
     exit_for_information(parser_factory)
+    limit_math_threads()
     ensure_runtime(script_path)
 
 
