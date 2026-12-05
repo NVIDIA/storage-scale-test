@@ -38,9 +38,10 @@ produce it. Open it in a browser.
    result per section).
 2. Comparisons, when sections pair (see
    [comparisons](FILESYSTEM_TESTING.md#comparisons)).
-3. One section per group and IO shape (block sizes, access, IO mode): the
-   settings that apply to its runs, sweep charts, results tables, and the
-   live fairness table; metadata sections show rates and latency. The title
+3. One section per group, IO shape (block sizes, access, IO mode) and
+   phase, write before read: the settings that apply to its runs, sweep
+   charts, the results table, and the live fairness table (collapsed);
+   metadata sections show rates and latency. The title
    also names a node count all runs share ("single node"; the tables then
    omit the nodes column) and phases of 10 minutes or more ("30 min per
    phase").
@@ -61,10 +62,11 @@ so older results render as before.
   Numbers shift between reports.
 - **Hover `#`:** each heading, figure and table shows a permalink with its
   template name. The anchor is derived from content, so it is stable:
-  `g<group>-<shape>-<template>`, for example
-  `g0003-1m-seq-dio-sweep-throughput`.
+  `g<group>-<shape>[-<phase>]-<template>`, for example
+  `g0003-1m-seq-dio-write-sweep-throughput`; `-<phase>` is left out when
+  the shape has only one phase.
   - Per-run detail adds `-r<execution>-<phase>` after the template, for
-    example `g0003-1m-seq-dio-run-heatmap-r0001-write`.
+    example `g0003-1m-seq-dio-write-run-heatmap-r0001-write`.
   - Templates split per phase or operation end in `-write`, `-read`,
     `-create`, and so on.
   - A chart of more than 20 configurations splits into balanced parts, each
@@ -88,14 +90,14 @@ so older results render as before.
 | `sweep-latency` | p50 and p99 latency, log scale; one chart per phase (`-write`, `-read`). |
 | `sweep-histogram` | Latency histogram at peak throughput. |
 | `results-table` | One row per execution: a table per phase, write then read (IO; `-write`, `-read`), or per operation (metadata; `-create`, `-stat`, `-delete`). The `run` ID column is behind "Show all columns" and links to the run's detail. With `--svcstats` minmax results (elbencho 3.4), the slowest and fastest host's MB/s and ops/s and their ratio are added, with or without live data. |
-| `fairness-table` | Live fairness in the steady window: a table per phase (`-write`, `-read`), one row per execution; `none (reason)` when the window was rejected (e.g. phase too short). `lat max ms` (the largest single IO) is shown only for elbencho 3.4 runs; `lat max ÷ p50` uses the per-IO max for 3.4 and the largest interval mean before. elbencho 3.4 adds the worst client's mean latency over the median and the client with the highest final p99 with its ratio to the phase p99. |
+| `fairness-table` | Live fairness in the steady window, collapsed on load: a table per phase (`-write`, `-read`), one row per execution; `none (reason)` when the window was rejected (e.g. phase too short). `lat max ms` (the largest single IO) is shown only for elbencho 3.4 runs; `lat max ÷ p50` uses the per-IO max for 3.4 and the largest interval mean before. elbencho 3.4 adds the worst client's mean latency over the median and the client with the highest final p99 with its ratio to the phase p99. |
 | `md-rates` | Metadata ops/s vs the swept dimension; one chart per operation when several configurations are swept. |
 | `md-latency` | Metadata p50 and p99 latency; split per operation like `md-rates`. |
 | `run-aggregate` | One run's aggregate throughput and latency over time; with elbencho 3.4, a dashed line for the slowest single IO per interval. |
 | `run-spread` | Per-client p10-p90 band and median over time. |
 | `run-fairness` | Jain index over time. |
 | `run-clients` | The slowest clients, median and fastest client over time. |
-| `run-heatmap` | Clients by interval, each as a share of the fleet median. |
+| `run-heatmap` | Clients by interval, slowest first, each as a share of the fleet median. |
 | `run-client-table` | Per-client summary, slowest first; with elbencho 3.4, steady ops/s and IO latency, and the client's final latency percentiles and completion time from `--svcstats`. |
 | `run-client-scatter` | Per client, steady MB/s against steady mean IO latency, coloured by class (`ok` is normal); hover names the client. Low throughput at normal latency points at the client host, high latency at its IO path. Needs elbencho 3.4 and two or more clients; at most 500 points. |
 | `service-latency` | Per IO phase with two or more services (elbencho 3.4 `--svcstats`): each service's final p99 and p50, ordered by p99, with the phase p99 dashed. Hover names the host; at most 300 services are drawn. |

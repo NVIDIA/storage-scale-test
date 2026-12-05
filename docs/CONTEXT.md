@@ -265,6 +265,9 @@ collect before resume.
 - `report_html/pairing.py`'s docstring defines which settings block, imply
   or are only noted in comparisons. `lib/setting_relevance.py` is the single
   source of truth for which settings apply to a run.
+- IO sections split per phase (`split_phases`), but comparisons pair whole
+  shapes: `Candidate.anchor` is the shape identity, `Candidate.link` the
+  first section.
 - With several `--from-json` documents the parent writes `report.html`
   first, so a bad `--comparisons` fails before any output; batch engines
   never see it.

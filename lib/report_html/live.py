@@ -47,6 +47,7 @@ from lib.report_html.common import (
     MB,
     MS_PER_S,
     NO_VALUE,
+    PHASE_WRITE,
     US_PER_MS,
     GroupContext,
     axis,
@@ -124,6 +125,15 @@ def domain_order(domain: dict) -> tuple:
     phase = str(domain.get(K_PHASE) or "").lower()
     rank = IO_PHASES.index(phase) if phase in IO_PHASES else len(IO_PHASES)
     return rank, phase, str(domain.get(K_MIX) or ""), domain.get(K_OCCURRENCE) or 0
+
+
+def in_section(phase, section_phase: str | None) -> bool:
+    """Whether a domain or phase named ``phase`` belongs in a section of
+    ``section_phase`` (None: every phase); non-IO phases go with write."""
+    name = str(phase or "").lower()
+    if section_phase is None or name == section_phase:
+        return True
+    return section_phase == PHASE_WRITE and name not in IO_PHASES
 
 
 def _analyzed(live) -> bool:
@@ -682,13 +692,14 @@ def _service_domains(
     execution_id: str,
     execution: dict,
     plain: dict[str, RunDomain],
+    section_phase: str | None,
 ) -> list[RunDomain]:
     """Add each IO phase's per-service figures to its live domain in ``plain``
     (by phase), or return a domain of their own for a phase without one."""
     extra = []
     for phase in results_of(execution).get("phases") or []:
         name = str(phase.get(K_PHASE))
-        if name not in IO_PHASES:
+        if name not in IO_PHASES or not in_section(name, section_phase):
             continue
         suffix = f"-r{slug(execution_id)}-{slug(name)}"
 
@@ -709,12 +720,21 @@ def _service_domains(
 
 
 def build_run(
-    ctx: GroupContext, section_anchor: str, run: tuple[str, str], execution: dict
+    ctx: GroupContext,
+    section_anchor: str,
+    run: tuple[str, str],
+    execution: dict,
+    section_phase: str | None = None,
 ) -> RunDetail | None:
     """Collapsed detail of one execution: its live domains and the per-service
-    results of its IO phases; None without either."""
+    results of its IO phases (those of ``section_phase`` if given); None
+    without either."""
     execution_id, label = run
-    domains = live_domains(execution, ctx.live_detail)
+    domains = [
+        domain
+        for domain in live_domains(execution, ctx.live_detail)
+        if in_section(domain.get(K_PHASE), section_phase)
+    ]
     run_anchor = f"{section_anchor}-r{slug(execution_id)}"
     built = []
     plain = {}
@@ -729,7 +749,9 @@ def build_run(
         built.append(result)
         if not (domain.get(K_MIX) or domain.get(K_OCCURRENCE)):
             plain.setdefault(str(domain.get(K_PHASE)), result)
-    extra = _service_domains(section_anchor, execution_id, execution, plain)
+    extra = _service_domains(
+        section_anchor, execution_id, execution, plain, section_phase
+    )
     if not built and not extra:
         return None
     chips = [_chip(execution, d) for d in domains]

@@ -149,6 +149,7 @@ class Table:
     columns: list[Column]
     rows: list[list[Any]]
     best_by: int | None = None
+    collapsed: bool = False
 
 
 @dataclass
