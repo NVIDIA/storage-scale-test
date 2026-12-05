@@ -200,7 +200,8 @@ class _Page:
         self.out.extend(parts)
 
     def table(self, table: Table) -> None:
-        """A numbered table with optional show-all-columns toggle."""
+        """A numbered table with optional show-all-columns toggle; a collapsed
+        table shows only its caption until clicked."""
         label = self.numbers.table()
         best = _best_values(table)
         extra = any(c.extra for c in table.columns)
@@ -209,11 +210,23 @@ class _Page:
             if extra
             else ""
         )
+        caption = (
+            f'<span class="num">{label}</span> '
+            f"{esc(table.caption)} {permalink(table.anchor, table.template)}"
+        )
+        if table.collapsed:
+            head = (
+                f'<details class="tbl" id="{esc(table.anchor)}">'
+                f'<summary class="cap">{caption}</summary>'
+                f'<div class="tbar">{toggle}</div>'
+            )
+        else:
+            head = (
+                f'<div class="tbl" id="{esc(table.anchor)}">'
+                f'<div class="tbar"><p class="cap">{caption}</p>{toggle}</div>'
+            )
         self.add(
-            f'<div class="tbl" id="{esc(table.anchor)}">',
-            f'<div class="tbar"><p class="cap"><span class="num">{label}</span> '
-            f"{esc(table.caption)} {permalink(table.anchor, table.template)}</p>",
-            f"{toggle}</div>",
+            head,
             f'<div class="scroll"><table class="data{" lean" if extra else ""}">',
             _head(table.columns),
             "<tbody>",
@@ -225,7 +238,8 @@ class _Page:
                 for i, (value, column) in enumerate(zip(row, table.columns))
             ]
             self.add("<tr>", *cells, "</tr>")
-        self.add("</tbody></table></div></div>")
+        close = "</details>" if table.collapsed else "</div>"
+        self.add(f"</tbody></table></div>{close}")
 
     def _interned(self, spec: dict) -> dict:
         """``spec`` with each series' hover ``names`` replaced by indexes into
@@ -257,9 +271,8 @@ class _Page:
         )
         if figure.spec.get("kind") == "heatmap":
             rows = len(figure.spec["heatmap"]["rows"])
-            height = max(
-                220, rows * (14 if rows <= 16 else 8 if rows <= 40 else 6) + 80
-            )
+            # Rows of at least 12 px, so every client is labelled.
+            height = max(220, rows * (14 if rows <= 16 else 12) + 80)
             plot = (
                 f'<div class="plot heat" style="height:{height}px">{canvas}'
                 '<div class="heat-tip" hidden></div></div>'
