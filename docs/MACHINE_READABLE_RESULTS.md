@@ -272,7 +272,7 @@ Without an analysis, `live` is `{"reason": R}` with `R` one of `not_captured`,
 | `aggregate_series` | Columnar: `elapsed_ms`, `bytes_per_s`, `ops_per_s`, `io_latency_avg_us` (fleet mean IO latency), `entries_latency_avg_us`, `clock_skew_ms`; 2.0 adds `io_latency_max_us`, `entries_latency_max_us`, `done_bytes`, `done_ios` (elbencho 3.4+ CSVs, else absent); `null` is a missing or invalid sample. `start_time` is the first sample's `ISO Date`, verbatim. |
 | `fleet_series` | Columnar per-interval client statistics: `elapsed_ms`, `client_count`, `bytes_per_s_p10`, `_p50`, `_p90`, `_mean`, `_stddev`. |
 | `fairness` | `null` without a steady window; else `interval`, `5s`, and `30s`, each `null` or `{window_ms, windows, jain {min, p10, p50}, jain_min_at_ms, share_below_0_95, min_over_median_p10, floor_p50, series {end_ms, clients, jain}}` over the windows inside the steady window. `min_over_median_p10` is the p10 of each window's slowest-client ratio; `floor_p50` is the expected Jain floor. |
-| `latency` | `null` without steady latency; else `p50_us`, `p90_us`, `max_us` (largest elbencho 3.4 `Lat IO max us`; before 3.4, the largest interval mean), `max_over_p50`, `cv`, `steady_mean_us` (op-weighted), `client_avg_p50_us` and `client_ratio_max` (client mean latency median and worst ratio to it; 2.0, `null` before 3.4), `final_avg_us` (from `.out`), and Spearman `rho_jain_latency` and `rho_latency_throughput` over 5 s windows (`null` under 6). |
+| `latency` | `null` without steady latency; else `p50_us`, `p90_us`, `max_us` (largest elbencho 3.4 `Lat IO max us` in the steady window; else the largest interval mean), `max_per_io` (2.0; true when `max_us` is a single-IO max), `max_over_p50`, `cv`, `steady_mean_us` (op-weighted), `client_avg_p50_us` and `client_ratio_max` (client mean latency median and worst ratio to it; 2.0, `null` before 3.4), `final_avg_us` (from `.out`), and Spearman `rho_jain_latency` and `rho_latency_throughput` over 5 s windows (`null` under 6). |
 | `distribution` | Imbalance without per-client data: `client_mean_bytes_per_s` (`min`, `p10`, `p50`, `p90`, `max`, `cv`), `min_over_median`, `max_over_median`, `final_done_bytes` (`min`, `p50`, `max`, `cv`), `finish_elapsed_ms` (`min`, `p50`, `max`), `persistent_clients`, `transient_clients` (`null` when the steady window is unavailable). |
 | `clients_summary` | `{"columns": [...], "rows": [[...]]}`, one row per client: `client`, `rank`, `service`, `kubernetes_node`, `kubernetes_pod`, `class`, `mean_bytes_per_s`, `median_bytes_per_s`, `mean_ratio_to_fleet_median`, `steady_bytes_per_s`, `steady_ratio`, `worst_5s_ratio`, `worst_5s_elapsed_ms`, `worst_30s_ratio`, `worst_30s_elapsed_ms`, `short_5s_share`, `final_done_bytes`, `finish_elapsed_ms`, `valid_samples`, `missing_samples`, `invalid_samples`, `short_5s_windows`, `steady_5s_windows`, `first_progress_elapsed_ms`; 2.0 appends `mean_ops_per_s`, `steady_ops_per_s`, `steady_io_latency_avg_us`, `steady_io_latency_p90_us`, `steady_io_latency_max_us`, `steady_io_latency_ratio` (latency ratio to the fleet median; `null` before elbencho 3.4). |
 | `client_series` | `null` at `summary`; at `selected`, inline `clients`, `elapsed_ms`, and `bytes_per_s` (one list per client); at `full`, a sidecar reference `{"path", "sha256", "size_bytes", "clients", "intervals"}`. |
@@ -509,9 +509,9 @@ workload fields, `command` on metadata phases, the rendering options,
 `clock_skew_ms`, and three `clients_summary` columns; treat them as absent in
 1.0 documents. Version 2.0 makes live `latency.max_us` the largest
 elbencho 3.4 `Lat IO max us` (in 1.x and for older elbencho, the largest
-interval mean), and adds `executions[].elbencho_version` (and mdtest
-`iterations[].elbencho_version`), `phases[].services`, and the 3.4 live fields
-above. Sidecar 1.1 added `mix_type`, `occurrence`, and `done_bytes_delta`;
+interval mean; `max_per_io` says which), and adds
+`executions[].elbencho_version` (and mdtest `iterations[].elbencho_version`),
+`phases[].services`, and the 3.4 live fields above. Sidecar 1.1 added `mix_type`, `occurrence`, and `done_bytes_delta`;
 sidecar 1.2 added the per-client count and latency arrays.
 
 ## Example

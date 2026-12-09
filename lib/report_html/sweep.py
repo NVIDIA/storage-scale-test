@@ -813,10 +813,10 @@ def _per_io_max_ms(live: dict):
 
     Older domains' ``latency.max_us`` is the largest interval mean, a
     different quantity, so their cell stays empty."""
-    per_io = (live.get("aggregate_series") or {}).get("io_latency_max_us") or []
-    if all(value is None for value in per_io):
+    latency = live.get("latency") or {}
+    if not latency.get("max_per_io"):
         return None
-    return sig(scaled((live.get("latency") or {}).get("max_us"), US_PER_MS), 3)
+    return sig(scaled(latency.get("max_us"), US_PER_MS), 3)
 
 
 def _fairness_row(sweep: _Sweep, execution: dict, domain: dict) -> list:

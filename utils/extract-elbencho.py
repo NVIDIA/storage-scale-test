@@ -5598,6 +5598,14 @@ def _document_class_counts(live: dict) -> Dict[str, int]:
     return counts
 
 
+def _document_latency(latency: dict) -> LatencySummary:
+    """A saved latency object; 1.x lacks ``max_per_io`` (max is an interval mean)."""
+    summary = LatencySummary(
+        **{item.name: latency.get(item.name) for item in fields(LatencySummary)}
+    )
+    return replace(summary, max_per_io=bool(latency.get("max_per_io")))
+
+
 def _document_fairness(live: dict, options: LiveReportOptions) -> LiveFairness:
     """A live object's fairness summary, without its per-client series."""
     steady = document_steady(live, options.shortfall_percent, options.min_slow_windows)
@@ -5606,13 +5614,7 @@ def _document_fairness(live: dict, options: LiveReportOptions) -> LiveFairness:
     return LiveFairness(
         steady.window,
         steady.interval_ms,
-        (
-            None
-            if latency is None
-            else LatencySummary(
-                **{item.name: latency.get(item.name) for item in fields(LatencySummary)}
-            )
-        ),
+        (None if latency is None else _document_latency(latency)),
         {
             label: window_length_intervals(
                 WINDOW_SECONDS.get(label, 0.0), steady.interval_ms

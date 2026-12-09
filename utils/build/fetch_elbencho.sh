@@ -277,12 +277,15 @@ main() {
     for spec in "${binaries_to_download[@]}"; do
         IFS='|' read -r arch output_path display_name <<< "${spec}"
 
-        if [[ -f "$output_path" ]] && [[ "$force_download" == false ]]; then
+        if [[ -f "$output_path" ]]; then
             if existing_version=$(existing_binary_is_current "$output_path"); then
-                skipped+=("${display_name}|${existing_version}")
-                continue
+                if [[ "$force_download" == false ]]; then
+                    skipped+=("${display_name}|${existing_version}")
+                    continue
+                fi
+            else
+                echo "  replacing ${display_name}: version ${existing_version}, below ${ELBENCHO_MIN_VERSION}"
             fi
-            echo "  replacing ${display_name}: version ${existing_version}, below ${ELBENCHO_MIN_VERSION}"
         fi
 
         display_names+=("$display_name")

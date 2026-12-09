@@ -297,14 +297,17 @@ python3 utils/compress_json_for_context.py < result.json
 `utils/build/fetch_elbencho.sh` downloads pinned upstream elbencho `v3.4-1` and
 verifies per-architecture SHA-256 values. An existing binary is kept only if
 it is at least `ELBENCHO_MIN_VERSION` (3.4-1, `lib/_platform_functions.sh`)
-and `--force-download` is not given; a failed download only warns. Each
-download gets a `.version` stamp, which the version check uses for binaries
-that cannot run on the launcher. Checks run in `validate_env.sh`, the sweep,
-mdtest and netbench launchers, the kubectl coordinator, and the validation
-Job. Warp is never downloaded: existing binaries are included,
-or users build them with `utils/build/build_warp_from_source.sh`. Archives
-exclude credential files. Users own source and toolchain selection,
-provenance, licenses, and validation of the tarball they build.
+and `--force-download` is not given; a failed download only warns. The
+tarball build leaves out staged binaries known to be below the floor (unknown
+versions ship with a warning). Each download gets a `.version` stamp, which
+the version check uses for binaries that cannot run on the launcher. Checks
+run in `validate_env.sh`, the sweep, mdtest and netbench launchers, batch
+`--start`/`--resume` (a saved hash does not prove the floor), the kubectl
+coordinator, and the validation Job. Warp is never downloaded: existing
+binaries are included, or users build them with
+`utils/build/build_warp_from_source.sh`. Archives exclude credential files.
+Users own source and toolchain selection, provenance, licenses, and
+validation of the tarball they build.
 
 ## Security and trust model
 

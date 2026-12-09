@@ -476,6 +476,7 @@ def _latency(steady: SteadyAnalysis) -> Optional[dict]:
         "p50_us": round_latency_us(value.p50_us),
         "p90_us": round_latency_us(value.p90_us),
         "max_us": round_latency_us(value.max_us),
+        "max_per_io": bool(value.max_per_io),
         "max_over_p50": _rounded(value.max_over_p50, 4),
         "cv": _rounded(value.cv, 6),
         "steady_mean_us": round_latency_us(value.steady_mean_us),

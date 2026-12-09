@@ -686,6 +686,25 @@ class TestElbencho34(SteadyTestCase):
         # Total-row means are rounded to whole microseconds, as elbencho's are.
         self.assertAlmostEqual(latency.steady_mean_us, expected / ios, delta=0.5)
 
+    def test_missing_row_does_not_weight_the_next_by_two_intervals(self):
+        # Client 0 stalls in interval 11 (10 slow IOs).
+        rates = _uniform(25, 2, overrides={(11, 0): 10})
+        rows = _v34_rows(rates, {(11, 0): 1000})
+        # Without its interval-10 row, DoneIOs at 11 spans two intervals.
+        dropped = [
+            row for row in rows if (row["RuntimeMS"], row["Rank"]) != ("11000", "0")
+        ]
+        clean = (18 * 100 * 100 + 1000 * 10) / (18 * 100 + 10)
+        for trace, expected in ((rows, clean), (dropped, 100.0)):
+            with self.subTest(dropped=trace is dropped):
+                _, _, steady = self._steady(trace, 20000)
+                window = steady.window
+                self.assertEqual((window.start_interval, window.end_interval), (1, 19))
+                stalled = steady.clients[_client(0)]
+                self.assertAlmostEqual(stalled.io_latency_avg_us, expected)
+                # The row's own interval values still count.
+                self.assertEqual(stalled.io_latency_max_us, 2000)
+
     def test_floor_counts_ios_without_a_block_size(self):
         rates = _uniform(20, 4, overrides={(i, 3): 90 for i in range(20)})
         _, _, steady = self._steady(

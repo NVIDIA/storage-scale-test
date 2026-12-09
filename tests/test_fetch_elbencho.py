@@ -207,7 +207,8 @@ def test_download_installs_the_binary_and_stamps_it(tree, tmp_path):
 def test_bad_download_keeps_existing_binary_and_fails(tree):
     root, stubs = tree
     for name in BINARIES:
-        (root / "utils" / name).write_bytes(b"custom build")
+        _binary(root / "utils" / name, "3.4-1")
+    before = {n: (root / "utils" / n).read_bytes() for n in BINARIES}
     result = _fetch(root, stubs, "--force-download")
     assert result.returncode == 1
     assert "SHA-256 verification failed" in result.stderr
@@ -216,8 +217,36 @@ def test_bad_download_keeps_existing_binary_and_fails(tree):
         "releases/download/v" in call and "elbencho-static-" in call
         for call in _curl_calls(root)
     )
-    assert all((root / "utils" / n).read_bytes() == b"custom build" for n in BINARIES)
+    assert all((root / "utils" / n).read_bytes() == before[n] for n in BINARIES)
     assert not list((root / "utils").glob("*.download.*"))
+
+
+@pytest.mark.parametrize("args", [(), ("--force-download",)])
+def test_failed_replacement_deletes_nothing(tree, args):
+    root, stubs = tree
+    _binary(root / "utils/elbencho", "3.2-1")
+    _stamp(root / "utils/elbencho", "v3.2-1")
+    _binary(root / "utils/elbencho.aarch64", "3.4-1")
+    _stamp(root / "utils/elbencho.aarch64", "v3.4-1")
+    result = _fetch(root, stubs, *args)
+    assert result.returncode == 1
+    assert "removed" not in result.stdout
+    for name in BINARIES:
+        assert (root / "utils" / name).exists()
+        assert (root / "utils" / (name + ".version")).exists()
+
+
+def test_failed_forced_refresh_keeps_a_current_binary(tree):
+    root, stubs = tree
+    for name in BINARIES:
+        _binary(root / "utils" / name, "3.4-1")
+        _stamp(root / "utils" / name, "v3.4-1")
+    result = _fetch(root, stubs, "--force-download")
+    assert result.returncode == 1
+    assert "removed" not in result.stdout
+    for name in BINARIES:
+        assert (root / "utils" / name).exists()
+        assert (root / "utils" / (name + ".version")).exists()
 
 
 def test_unknown_option_is_a_usage_error(tree):
@@ -228,7 +257,8 @@ def test_unknown_option_is_a_usage_error(tree):
     assert not _curl_calls(root)
 
 
-def test_tarball_builds_with_a_warning_when_the_fetch_fails(tmp_path):
+def _build_tarball(tmp_path, binaries=()):
+    """Run build_tarball.sh with a failing curl; BINARIES: (name, writer)."""
     root = tmp_path / "source"
     (root / "utils/build").mkdir(parents=True)
     (root / "lib").mkdir()
@@ -240,6 +270,8 @@ def test_tarball_builds_with_a_warning_when_the_fetch_fails(tmp_path):
     for name in ("warp", "warp.aarch64", "s3test", "s3test.aarch64"):
         (root / "utils" / name).write_bytes(b"custom")
         (root / "utils" / name).chmod(0o755)
+    for name, write in binaries:
+        write(root / "utils" / name)
     stubs = tmp_path / "stubs"
     stubs.mkdir()
     (stubs / "curl").write_text("#!/bin/sh\nexit 22\n")
@@ -256,7 +288,56 @@ def test_tarball_builds_with_a_warning_when_the_fetch_fails(tmp_path):
         env=environment,
         timeout=60,
     )
+    return root, result
+
+
+def _archived(tmp_path) -> set[str]:
+    with tarfile.open(tmp_path / "storage-scale-test.tar.gz") as archive:
+        return set(archive.getnames())
+
+
+def _stamped(version):
+    def write(path):
+        _binary(path, version)
+        _stamp(path, "v" + version)
+
+    return write
+
+
+def test_tarball_builds_with_a_warning_when_the_fetch_fails(tmp_path):
+    _, result = _build_tarball(tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Failed to download elbencho amd64" in result.stderr
-    assert "lack the elbencho binaries" in result.stderr
+    assert "keeps any existing binary" in result.stderr
     assert Path(tmp_path / "storage-scale-test.tar.gz").is_file()
+
+
+def test_tarball_leaves_out_a_below_floor_binary_but_keeps_the_source(tmp_path):
+    root, result = _build_tarball(tmp_path, [("elbencho", _stamped("3.2-1"))])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "lacks utils/elbencho: it is elbencho 3.2-1" in result.stderr
+    names = _archived(tmp_path)
+    assert "storage-scale-test/utils/elbencho" not in names
+    assert "storage-scale-test/utils/elbencho.version" not in names
+    assert (root / "utils/elbencho").exists()
+    assert (root / "utils/elbencho.version").exists()
+
+
+def test_tarball_ships_a_binary_of_unknown_version_with_a_warning(tmp_path):
+    def unrunnable(path):
+        path.write_bytes(b"not runnable")
+        path.chmod(0o755)
+
+    _, result = _build_tarball(tmp_path, [("elbencho.aarch64", unrunnable)])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Cannot verify the version of utils/elbencho.aarch64" in result.stderr
+    assert "storage-scale-test/utils/elbencho.aarch64" in _archived(tmp_path)
+
+
+def test_tarball_keeps_a_current_binary(tmp_path):
+    _, result = _build_tarball(tmp_path, [("elbencho", _stamped("3.4-1"))])
+    assert result.returncode == 0, result.stdout + result.stderr
+    names = _archived(tmp_path)
+    assert "storage-scale-test/utils/elbencho" in names
+    assert "storage-scale-test/utils/elbencho.version" in names
+    assert "lacks utils/elbencho" not in result.stderr

@@ -681,6 +681,7 @@ def test_steady_fairness_latency_objects(live, tmp_path, monkeypatch):
         "p50_us": 100.0,
         "p90_us": 120.0,
         "max_us": 250.0,
+        "max_per_io": False,
         "max_over_p50": 2.5,
         "cv": 0.123457,
         "steady_mean_us": 101.0,
@@ -823,7 +824,9 @@ V12_CLIENT_COLUMNS = [
 ]
 
 
-def _v34_csv(path, steps=20, rates=(100, 100, 100, 50), latency=(100, 100, 100, 300)):
+def _v34_csv(
+    path, steps=20, rates=(100, 100, 100, 50), latency=(100, 100, 100, 300), max_to=None
+):
     """elbencho 3.4 rows of 1 MiB IOs at 1 s; client 1 is idle at step 8."""
     rows = []
     done = [0] * len(rates)
@@ -843,6 +846,8 @@ def _v34_csv(path, steps=20, rates=(100, 100, 100, 50), latency=(100, 100, 100, 
                 "Lat IO max us": str(4 * max(means)),
             }
         )
+        if max_to is not None and step > max_to:
+            total["Lat IO max us"] = ""  # no per-IO max after warmup
         rows.append(total)
         for rank, count in enumerate(done):
             row = _row(step * 1000, rank, count * MIB, service=f"host{rank}:1611")
@@ -876,13 +881,14 @@ def test_v34_fields_in_the_document(live, tmp_path, monkeypatch):
     assert slow["steady_io_latency_max_us"] == 600.0
     assert slow["steady_io_latency_ratio"] == 3.0
     assert idle["steady_io_latency_avg_us"] == 100.0
-    assert idle["mean_ops_per_s"] == pytest.approx(100 * 18 / 19, abs=0.01)
+    assert abs(idle["mean_ops_per_s"] - 100 * 18 / 19) < 0.01  # no approx: numpy stub
     series = obj["aggregate_series"]
     assert series["done_ios"][:2] == [350, 700]
     assert series["done_bytes"][0] == 350 * MIB
     assert series["io_latency_max_us"][0] == 1200.0
     assert series["entries_latency_max_us"] == [None] * 20
     assert obj["latency"]["max_us"] == 1200.0  # Lat IO max us, not a mean
+    assert obj["latency"]["max_per_io"] is True
     assert obj["latency"]["client_avg_p50_us"] == 100.0
     assert obj["latency"]["client_ratio_max"] == 3.0
     assert obj["fairness"]["5s"]["floor_p50"] is not None
@@ -923,3 +929,22 @@ def test_v34_document_replay_matches_the_live_csv(live, tmp_path, monkeypatch):
     replayed = steady_mod.analyze_steady(analysis, domain, context, 1000)
     assert replayed == steady_mod.analyze_steady(original, expected, context, 1000)
     assert replayed.clients[LiveClientId("3", "host3:1611")].io_latency_avg_us == 300
+
+
+def test_per_io_maxima_outside_the_steady_window_are_not_per_io(
+    live, tmp_path, monkeypatch
+):
+    """Maxima only in warmup leave max_us an interval mean: max_per_io false."""
+    monkeypatch.setattr(live, "analyze_steady", steady_mod.analyze_steady)
+    path = _v34_csv(tmp_path / "w.live.csv", max_to=1)
+    context = PhaseContext(20000, 20000, None, None)
+    obj = _build(
+        live,
+        path,
+        level="full",
+        contexts={"write": context},
+        sidecar_dir=str(tmp_path / "s"),
+    )["write"]
+    assert obj["steady"]["start_ms"] > 1000
+    assert obj["aggregate_series"]["io_latency_max_us"][0] == 1200.0
+    assert obj["latency"]["max_per_io"] is False
