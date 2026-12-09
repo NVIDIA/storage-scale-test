@@ -510,6 +510,7 @@ class _ClientIO:  # pylint: disable=too-few-public-methods
 
     __slots__ = (
         "last_ios",
+        "last_interval",
         "start",
         "end",
         "reset",
@@ -521,6 +522,7 @@ class _ClientIO:  # pylint: disable=too-few-public-methods
 
     def __init__(self) -> None:
         self.last_ios: Optional[int] = None
+        self.last_interval: Optional[int] = None
         # (DoneIOs, RuntimeMS) of the last sample at or before each bound.
         self.start: Optional[Tuple[int, int]] = None
         self.end: Optional[Tuple[int, int]] = None
@@ -531,11 +533,26 @@ class _ClientIO:  # pylint: disable=too-few-public-methods
         self.max_us: Optional[float] = None
 
 
+def _add_latency(stats: _ClientIO, row: ParsedRow, new_ios: Optional[int]) -> None:
+    """Add one steady-window row's latency; ``new_ios`` is the interval's IO
+    count, or None when unknown."""
+    latency = interval_latency(row.io_latency_us, new_ios)
+    if latency is not None:
+        stats.means.add(latency)
+        if new_ios:
+            stats.weighted_us += latency * new_ios
+            stats.ios += new_ios
+    peak = interval_latency(row.io_latency_max_us, new_ios)
+    if peak is not None and (stats.max_us is None or peak > stats.max_us):
+        stats.max_us = peak
+
+
 class _ClientLatencyPass:
     """Per-client steady-window ops/s and IO latency (elbencho 3.4 rows).
 
     Latency covers the intervals the fleet latency covers (start through
-    end); idle intervals (0 with no new IOs) are skipped.
+    end); idle intervals (0 with no new IOs) are skipped. DoneIOs is
+    cumulative, so a row after a missing one adds no weight to the mean.
     """
 
     def __init__(self, window: SteadyWindow) -> None:
@@ -552,24 +569,18 @@ class _ClientLatencyPass:
         if stats is None:
             stats = self.clients[row.client] = _ClientIO()
         new_ios = counter_delta(done_ios, stats.last_ios)
+        prior = stats.last_interval
+        adjacent = interval == (0 if prior is None else prior + 1)
         stats.last_ios = done_ios
+        stats.last_interval = interval
         stats.end = (done_ios, row.runtime_ms)
         if interval <= self.start:
             stats.start = stats.end
             stats.reset = False
         elif new_ios is None:
             stats.reset = True
-        if interval < self.start:
-            return
-        latency = interval_latency(row.io_latency_us, new_ios)
-        if latency is not None:
-            stats.means.add(latency)
-            if new_ios:
-                stats.weighted_us += latency * new_ios
-                stats.ios += new_ios
-        peak = interval_latency(row.io_latency_max_us, new_ios)
-        if peak is not None and (stats.max_us is None or peak > stats.max_us):
-            stats.max_us = peak
+        if interval >= self.start:
+            _add_latency(stats, row, new_ios if adjacent else None)
 
     def finish(
         self, clients: Dict[LiveClientId, "ClientSteady"]

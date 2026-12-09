@@ -1927,6 +1927,7 @@
             "p50_us",
             "p90_us",
             "max_us",
+            "max_per_io",
             "max_over_p50",
             "cv",
             "steady_mean_us",
@@ -1964,6 +1965,10 @@
                   "type": "null"
                 }
               ]
+            },
+            "max_per_io": {
+              "type": "boolean",
+              "description": "True when max_us is the largest single-IO latency (elbencho 3.4 Lat IO max us in the steady window), false when it is the largest interval mean."
             },
             "max_over_p50": {
               "anyOf": [

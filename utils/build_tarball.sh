@@ -33,6 +33,29 @@ _error() {
     return 0
 }
 
+# Leave staged elbencho binaries known to be below the floor out of the
+# archive; one whose version cannot be determined here ships with a warning.
+prune_staged_elbencho() {
+    local name path found
+    for name in elbencho elbencho.aarch64; do
+        path="$1/utils/$name"
+        [[ -f "$path" ]] || continue
+        found=$(elbencho_version_of_binary "$path") || found=""
+        if elbencho_version_tuple "$found" >/dev/null; then
+            elbencho_version_at_least "$found" "$ELBENCHO_MIN_VERSION" && continue
+            if ! rm -f -- "$path" "$path.version" \
+                    || [[ -e "$path" || -e "$path.version" ]]; then
+                _error "Failed to remove below-floor utils/$name from staging"
+                return 1
+            fi
+            _warn "The tarball lacks utils/$name: it is elbencho $found, below ${ELBENCHO_MIN_VERSION}."
+        else
+            _warn "Cannot verify the version of utils/$name on this host; it ships anyway and is checked at run time."
+        fi
+    done
+    return 0
+}
+
 _detect_tar_cmd() {
     if type -P gtar >/dev/null 2>&1; then
         echo "gtar"
@@ -55,6 +78,9 @@ readonly SCRIPT_DIR
 # shellcheck source=lib/project_version.sh
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/../lib/project_version.sh" || exit 1
+# shellcheck source=lib/_platform_functions.sh
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/../lib/_platform_functions.sh" || exit 1
 project_version_option "${SCRIPT_DIR}/.." "$@"
 
 # Change dir to just inside our tree
@@ -290,7 +316,7 @@ fetch_args=()
 "${UTILS_DIR}/build/fetch_elbencho.sh" ${fetch_args[@]+"${fetch_args[@]}"}
 fetch_rc=$?
 if [[ "$fetch_rc" -eq 1 ]]; then
-    _warn "The tarball will lack the elbencho binaries that failed to download."
+    _warn "A failed download keeps any existing binary; the tarball omits those below ${ELBENCHO_MIN_VERSION}."
 elif [[ "$fetch_rc" -ne 0 ]]; then
     exit "$fetch_rc"
 fi
@@ -389,6 +415,7 @@ for credential_name in "${credential_names[@]}"; do
         exit 1
     fi
 done
+prune_staged_elbencho "$staging/$DEPLOY_DIR_NAME" || exit 1
 if ! project_stamp "$staging/$DEPLOY_DIR_NAME" "$PROJECT_VERSION"; then
     _error "Failed to stamp deployment source"
     exit 1

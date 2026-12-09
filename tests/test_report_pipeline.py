@@ -101,7 +101,7 @@ _V11_KEYS = {
         "done_bytes",
         "done_ios",
     ),
-    "latency": ("client_avg_p50_us", "client_ratio_max"),
+    "latency": ("max_per_io", "client_avg_p50_us", "client_ratio_max"),
     "group": ("settings_text", "source", "unpaired_live"),
     "iteration": ("producer_version",),
     "options": (

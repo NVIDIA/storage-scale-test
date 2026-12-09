@@ -57,10 +57,11 @@ def _spaced(count: int, limit: int) -> list[int]:
     return sorted({round(i * (count - 1) / (limit - 1)) for i in range(limit)})
 
 
-def _ranked(entries: list, key: Callable) -> list:
-    """``entries`` ascending by ``key`` (host breaks ties), thinned to the limit."""
+def _ranked(entries: list, key: Callable) -> list[tuple[int, dict]]:
+    """``entries`` ascending by ``key`` (host breaks ties), thinned to the limit.
+    Each is paired with its rank among all ``entries`` (1-based)."""
     ordered = sorted(entries, key=lambda e: (key(e), str(e.get("host"))))
-    return [ordered[i] for i in _spaced(len(ordered), SERVICE_MAX_POINTS)]
+    return [(i + 1, ordered[i]) for i in _spaced(len(ordered), SERVICE_MAX_POINTS)]
 
 
 def _thinned(shown: list, entries: list) -> str:
@@ -69,11 +70,11 @@ def _thinned(shown: list, entries: list) -> str:
     return f" The {len(shown)} services drawn are evenly spaced in rank."
 
 
-def _rank_series(name: str, color: str, entries: list, value: Callable) -> dict:
-    points = [[rank, sig(value(e))] for rank, e in enumerate(entries, 1)]
+def _rank_series(name: str, color: str, shown: list, value: Callable) -> dict:
+    points = [[rank, sig(value(e))] for rank, e in shown]
     return {
         **series(name, color, points),
-        "names": [str(e.get("host")) for e in entries],
+        "names": [str(e.get("host")) for _, e in shown],
     }
 
 
@@ -107,7 +108,7 @@ def latency_figure(
     )
     if fleet_p99_us is not None:
         fleet = sig(fleet_p99_us / US_PER_MS)
-        points = [[1, fleet], [len(shown), fleet]]
+        points = [[1, fleet], [len(entries), fleet]]
         lines.append(series("phase p99", model.NEUTRAL, points, True))
         caption += " Dashed: the phase's overall p99."
     spec = line_spec(

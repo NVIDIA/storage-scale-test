@@ -1005,6 +1005,7 @@ def _with_services(document):
         "p50_us": 500.0,
         "p90_us": 900.0,
         "max_us": 12500.0,
+        "max_per_io": True,
         "max_over_p50": 3.0,
         "client_ratio_max": 1.75,
     }
@@ -1059,7 +1060,7 @@ def test_latency_max_column_needs_per_io_maxima(tmp_path):
     document = _with_services(_full_document(tmp_path))
     assert _max_cell(_render(tmp_path, document)) == "12.5"
     live = _live_execution(document)["results"]["phases"][0]["live"]
-    del live["aggregate_series"]["io_latency_max_us"]  # pre-3.4: interval means
+    live["latency"]["max_per_io"] = False  # maxima only outside steady window
     page = _render(tmp_path, document)
     assert _max_cell(page) is None
     assert "lat max ÷ p50" in _table(page, "fairness-table-write")
@@ -1072,7 +1073,7 @@ def test_latency_max_cell_is_empty_for_a_pre_per_io_row(tmp_path):
     old["coordinate_key"] = "zzz"
     old["coordinates"] = {**old["coordinates"], "nodes": 8}
     live = old["results"]["phases"][0]["live"]
-    del live["aggregate_series"]["io_latency_max_us"]
+    live["latency"]["max_per_io"] = False
     live["latency"]["max_us"] = 99000.0
     document["executions"].append(old)
     fairness = _table(_render(tmp_path, document), "fairness-table-write")
@@ -1250,6 +1251,34 @@ def test_many_services_are_thinned_and_stay_small(tmp_path):
     assert values == sorted(values)
     assert "evenly spaced" in page
     assert len(page) - before < 120_000
+
+
+def test_thinned_services_keep_their_true_ranks(tmp_path):
+    document = _with_services(_full_document(tmp_path))
+    phase = _live_execution(document)["results"]["phases"][0]
+    phase["services"]["instances"] = [
+        {
+            "host": f"node-{i:04d}:1611",
+            "elapsed_ms": 59000 + i,
+            "latency_us": _svc_latency(3000 + i),
+        }
+        for i in range(700)
+    ]
+    page = _render(tmp_path, document)
+    hosts = _blob(page)["$hosts"]
+    latency, completion = _service_specs(page)
+    lines = {s["name"]: s for s in latency["series"]}
+    for name in ("service p99", "service p50"):
+        assert lines[name]["points"][0][0] == 1
+        assert lines[name]["points"][-1][0] == 700
+    assert hosts[lines["service p99"]["names"][-1]] == "node-0699:1611"
+    assert lines["phase p99"]["points"][0][0] == 1
+    assert lines["phase p99"]["points"][-1][0] == 700
+    line = completion["series"][0]
+    assert line["points"][0][0] == 1 and line["points"][-1][0] == 700
+    assert hosts[line["names"][-1]] == "node-0699:1611"
+    assert hosts[line["names"][0]] == "node-0000:1611"
+    assert "evenly spaced" in page
 
 
 def _io_section_pages(page: str) -> dict[str, str]:
