@@ -134,7 +134,7 @@ def test_targets_pair_within_a_batch(tmp_path):
     assert title.strip() == "Storage target — 1 MiB seq · DirectIO"
     members = _members(page, anchor)
     assert members.startswith("Differs only in storage target:")
-    assert '<a href="#g0002-1m-seq-dio">pool-b (g0002)</a>' in members
+    assert '<a href="#g0002-1m-seq-dio-write">pool-b (g0002)</a>' in members
     specs = _blob(page)
     read = specs[f"{anchor}-throughput-read"]
     assert read["x"]["label"] == "nodes"
@@ -162,8 +162,8 @@ def test_direct_and_buffered_pair_across_documents(tmp_path):
     assert anchor.startswith("cmp-io-mode-")
     assert title.strip() == "IO mode — 1 MiB seq"
     members = _members(page, anchor)
-    assert 'href="#d1-g0001-1m-seq-dio">DirectIO (d1 g0001)' in members
-    assert 'href="#d2-g0001-1m-seq-bio">Buffered (d2 g0001)' in members
+    assert 'href="#d1-g0001-1m-seq-dio-write">DirectIO (d1 g0001)' in members
+    assert 'href="#d2-g0001-1m-seq-bio-write">Buffered (d2 g0001)' in members
 
 
 def test_direct_and_buffered_pair_within_a_group(tmp_path):

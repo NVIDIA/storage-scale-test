@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pytest
 
-from lib.elbencho_live_report import LIVE_CSV_COLUMNS
+from lib.elbencho_live_report import LIVE_CSV_COLUMNS, LIVE_CSV_COLUMNS_V34
 from lib.filesystem_report_options import LIVE_DETAIL_LEVELS
 from tests.test_extract_elbencho_results_json import _DS, _ENV_USED, _write_result
 from tests.test_extract_elbencho_resume import _write_execution_metadata
@@ -141,27 +141,23 @@ def _live_row(phase, step, rank, values):
     return row
 
 
-def _live_phase(phase, seconds, rates):
-    """Rows of one phase: a Total row and one row per client each second."""
+def _live_phase(phase, seconds, rates, per_io_max):
+    """Rows of one phase: a Total row and one row per client each second;
+    ``per_io_max`` adds elbencho 3.4's per-IO max latency."""
     rows = []
     done = [0] * len(rates)
     for step in range(1, seconds + 1):
         for client, rate in enumerate(rates):
             done[client] += int(rate * MIB * (0.9 + 0.2 * ((step + client) % 3) / 2))
-        total = sum(done)
-        rows.append(
-            _live_row(
-                phase,
-                step,
-                "Total",
-                {
-                    "DoneBytes": str(total),
-                    "MiB/s": str(sum(rates)),
-                    "IOPS": str(sum(rates)),
-                    "Lat IO us": str(400 + 10 * (step % 4)),
-                },
-            )
-        )
+        total = {
+            "DoneBytes": str(sum(done)),
+            "MiB/s": str(sum(rates)),
+            "IOPS": str(sum(rates)),
+            "Lat IO us": str(400 + 10 * (step % 4)),
+        }
+        if per_io_max:
+            total["Lat IO max us"] = str(2000 + 50 * (step % 7))
+        rows.append(_live_row(phase, step, "Total", total))
         rows.extend(
             _live_row(phase, step, client, {"DoneBytes": str(value)})
             for client, value in enumerate(done)
@@ -169,30 +165,39 @@ def _live_phase(phase, seconds, rates):
     return rows
 
 
-def _long_live_csv(path, phases):
+def _long_live_csv(path, phases, per_io_max=False):
     """A live CSV with a steady window: (phase, seconds) in order."""
     rates = [100, 100, 100, 70]
+    columns = LIVE_CSV_COLUMNS_V34 if per_io_max else LIVE_CSV_COLUMNS
     with open(path, "w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, LIVE_CSV_COLUMNS)
+        writer = csv.DictWriter(handle, columns)
         writer.writeheader()
         for phase, seconds in phases:
             writer.writerows(
-                _live_phase(phase, seconds, [0] * 4 if phase == "SYNC" else rates)
+                _live_phase(
+                    phase, seconds, [0] * 4 if phase == "SYNC" else rates, per_io_max
+                )
             )
 
 
-@pytest.fixture(name="single_run")
-def single_run_fixture(tmp_path):
+def _single_run(tmp_path, per_io_max=False):
     """One execution with workload metadata, live data and an unpaired CSV."""
     result = tmp_path / f"elbencho-{_DS}"
     result.mkdir()
     (result / "env_used.yaml").write_text(_ENV_USED, encoding="utf-8")
     _write_execution_metadata(result, "0001", nodes=1, io_size="1M", threads=4)
     base = _write_result(result, nodes=1, io_size="1M", threads=4)
-    _long_live_csv(f"{base}.live.csv", [("WRITE", 40), ("SYNC", 3), ("READ", 40)])
+    phases = [("WRITE", 40), ("SYNC", 3), ("READ", 40)]
+    _long_live_csv(f"{base}.live.csv", phases, per_io_max)
     unpaired = result / f"elbencho-1M-c_001-s_008-d_001_{_DS}.live.csv"
     _long_live_csv(unpaired, [("WRITE", 20)])
     return result
+
+
+@pytest.fixture(name="single_run")
+def single_run_fixture(tmp_path):
+    """A run as elbencho before 3.4 writes it (see _single_run)."""
+    return _single_run(tmp_path)
 
 
 def _identical_runs(tmp_path):
@@ -427,9 +432,11 @@ def test_batch_replay_keeps_recorded_options_and_caps_live_detail(tmp_path):
     _assert_same_report((below_run, below), (capped_run, capped))
 
 
-def test_below_full_live_detail_keeps_the_fairness_table(tmp_path, single_run):
+def test_below_full_live_detail_keeps_the_fairness_table(tmp_path):
+    # elbencho 3.4's per-IO max survives the saved summary.
+    run = _single_run(tmp_path, per_io_max=True)
     output = tmp_path / "summary"
-    done = _run(IO, single_run, OUTPUT_DIR, output, "--live-detail", "summary")
+    done = _run(IO, run, OUTPUT_DIR, output, "--live-detail", "summary")
     assert "live client plots and summaries are omitted" in done.stderr
     assert "Live fairness (steady window only" in done.stdout
     assert not list(output.glob("*client-summary*"))
@@ -437,7 +444,7 @@ def test_below_full_live_detail_keeps_the_fairness_table(tmp_path, single_run):
     assert any(name.endswith("-write-aggregate-timeseries.png") for name in names)
     assert not any("heatmap" in name for name in names)
     full = tmp_path / "full"
-    _run(IO, single_run, OUTPUT_DIR, full)
+    _run(IO, run, OUTPUT_DIR, full)
     table = [line for line in done.stdout.splitlines() if " of " in line]
     assert table == [
         line
@@ -482,9 +489,9 @@ def test_from_json_accepts_a_subdirectory_and_refuses_another_major(
     _run(IO, FROM_JSON, document / RESULTS, OUTPUT_DIR, document / "again")
     assert (document / "again" / REPORT).is_file()
     data = json.loads((document / RESULTS).read_text(encoding="utf-8"))
-    data["schema_version"] = "2.0"
+    data["schema_version"] = "3.0"
     newer = tmp_path / "newer.json"
     newer.write_text(json.dumps(data), encoding="utf-8")
     done = _run(IO, FROM_JSON, newer, OUTPUT_DIR, tmp_path / "out", check=False)
     assert done.returncode == 2
-    assert "schema_version '2.0' is not supported" in done.stderr
+    assert "schema_version '3.0' is not supported" in done.stderr
