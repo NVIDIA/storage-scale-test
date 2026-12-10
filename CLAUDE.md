@@ -17,9 +17,6 @@ limitations under the License.
 
 # Claude Code instructions
 
-The canonical agent instructions for this repository live in `AGENTS.md`.
-Claude Code reads `CLAUDE.md`, not `AGENTS.md`, so the line below imports it;
-both tools therefore use the same single source of truth. Add any
-Claude-specific overrides below the import.
+Imports `AGENTS.md`; put Claude-specific overrides below the import.
 
 @AGENTS.md
