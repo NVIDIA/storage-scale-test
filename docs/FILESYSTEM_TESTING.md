@@ -713,9 +713,7 @@ from it:
 | `report.html` | One [HTML report](HTML_REPORT.md): charts, tables, comparisons |
 | `*.png` | Plots, and live-client plots and summaries |
 
-Upgrading from v2.1.0: `--to-json` and `--markdown` are gone (open
-`report.html`), several inputs need their own `--output-dir`, and
-`--live-detail` defaults to `full` (`summary` was the old default).
+Coming from v2.1.0? See [Upgrading from v2.1.0](#upgrading-from-v210).
 
 ### Output locations
 
@@ -1069,6 +1067,23 @@ Keep the saved local state and remote resources while investigating. Do not
 bypass ownership checks by deleting the Lease or editing the ledger.
 The [Kubernetes lifecycle contract](KUBERNETES_ELBENCHO_LIFECYCLE.md)
 defines supported recovery, diagnostics, and remaining acceptance gates.
+
+## Upgrading from v2.1.0
+
+- elbencho 3.4-1 or newer is required. New tarballs and the default
+  Kubernetes image include it; in a checkout, run
+  `utils/build/fetch_elbencho.sh`, which replaces older downloads. Rebuild
+  custom binaries and update an older `KUBECTL_ELBENCHO_IMAGE`. Results from
+  older elbencho still report.
+- Filesystem reports drop `--markdown`. Open `report.html`, which every
+  report writes, instead. Netbench and Warp keep `--markdown`.
+- Report several result directories with `extract-filesystem.py` and an
+  `--output-dir` that is not one of them; see [several inputs](#several-inputs).
+  `extract-elbencho.py` and `extract-mdtest-elbencho.py` are now internal
+  and need it too.
+- Drop `--to-json`: every report writes `results.json`.
+- `--live-detail` defaults to `full`; pass `--live-detail summary` for the
+  former, smaller output.
 
 ## Upgrading from v1.8.0
 

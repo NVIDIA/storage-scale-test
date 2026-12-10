@@ -23,6 +23,17 @@ section below.
 
 ## Unreleased
 
+### Breaking
+
+- elbencho 3.4-1 or newer is required (default image and downloads:
+  v3.4-1). `validate_env.sh` and every launcher check it; an older
+  downloaded binary is replaced.
+- Filesystem reports drop `--markdown`; open `report.html` instead. Netbench
+  and Warp keep `--markdown`.
+- Several input directories need an `--output-dir` that is not one of them.
+
+See [Upgrading from v2.1.0](docs/FILESYSTEM_TESTING.md#upgrading-from-v210).
+
 ### Added
 
 - Every filesystem report writes `report.html`: one file with charts, sortable
@@ -42,20 +53,16 @@ section below.
   slowest single IO, and each service's final latency and completion time.
   `report.html` charts them. Older results report as before.
 
-### Changed (breaking)
+### Changed
 
-- elbencho 3.4-1 or newer is required (default image and downloads:
-  v3.4-1). `validate_env.sh` and every launcher check it; an older
-  downloaded binary is replaced.
-- elbencho results are saved as `.json` instead of `.csv`.
+- elbencho results are saved as `.json` instead of `.csv`; `.csv` results
+  still report.
 - `results.json` schema 2.0 adds the per-client and per-service data above.
   For elbencho 3.4 runs, live `latency.max_us` is the slowest single IO, not
   the slowest interval average. `--from-json` reads schema 1.x and 2.x.
 - Filesystem reports always write `results.json`, `report.html`,
-  `report.txt`, and PNGs, and `--live-detail` defaults to `full`. `--to-json`
-  and `--markdown` are removed from filesystem reports; netbench and Warp
-  keep `--markdown`.
-- Several input directories need an `--output-dir` that is not one of them.
+  `report.txt`, and PNGs, so `--to-json` is removed; `--live-detail`
+  defaults to `full`.
 - A batch's `reports/report.html` replaces `reports/index.md`.
 
 ### Fixed
