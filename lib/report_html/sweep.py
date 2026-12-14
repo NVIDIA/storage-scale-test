@@ -13,7 +13,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""IO sections: one per group and shape (block sizes, access, IO mode).
+"""IO sections: one per group, shape (block sizes, access, IO mode) and
+phase; a shape with write and read results gets a write section, then a
+read section, so no chart mixes the two.
 
 Sweep charts put the swept dimension on x (nodes, then threads, then IO
 depth) with one series per combination of the other varying dimensions and
@@ -23,8 +25,9 @@ phase. Throughput is elbencho's ``[first]`` aggregate, as in the text report.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Sequence
 
+from lib import elbencho_services as services_lib
 from lib.report_html import model
 from lib.report_html.common import (
     CATEGORY,
@@ -37,11 +40,15 @@ from lib.report_html.common import (
     IO_PHASES,
     K_COORDS,
     K_DEPTH,
+    K_MIX,
     K_NODES,
+    K_OCCURRENCE,
+    K_PHASE,
     K_THREADS,
     LATENCY_MS,
     LOG,
     MAX,
+    MB,
     MIN,
     MS_PER_S,
     NO_VALUE,
@@ -77,7 +84,13 @@ from lib.report_html.common import (
     sweep_axes,
     sweep_axis,
 )
-from lib.report_html.live import build_run, domain_label, domain_order, live_domains
+from lib.report_html.live import (
+    build_run,
+    domain_label,
+    domain_order,
+    in_section,
+    live_domains,
+)
 from lib.report_html.model import (
     Column,
     Figure,
@@ -109,14 +122,14 @@ def _phase_seconds(phase: dict) -> float | None:
     return elapsed / MS_PER_S if elapsed else None
 
 
-def _long_phases(executions: list[dict]) -> str:
-    """``30 min per phase`` when every write and read phase ran at least
+def _long_phases(executions: list[dict], phases: Sequence[str]) -> str:
+    """``30 min per phase`` when every one of ``phases`` ran at least
     ``LONG_PHASE_S``, else empty."""
     seconds = [
         _phase_seconds(phase)
         for execution in executions
         for phase in results_of(execution).get("phases") or []
-        if phase.get("phase") in IO_PHASES
+        if phase.get("phase") in phases
     ]
     if not seconds or None in seconds or min(seconds) < LONG_PHASE_S:
         return ""
@@ -225,9 +238,26 @@ class IoShape:
         """``DirectIO`` or ``Buffered``."""
         return "DirectIO" if self.direct_io else "Buffered"
 
-    def title(self) -> str:
-        """Display title, e.g. ``1 MiB seq · DirectIO``."""
-        return f"{self.sizes_title()} · {self.mode_title()}"
+    def title(self, phase: str | None = None) -> str:
+        """Display title, e.g. ``1 MiB seq · DirectIO``, or with ``phase``
+        ``1 MiB seq write · DirectIO``."""
+        if not phase:
+            return f"{self.sizes_title()} · {self.mode_title()}"
+        size, access = self.phase_size(phase)
+        words = f"{size_text(size)} {_ACCESS.get(access or '', access or '')}"
+        return f"{words.strip()} {phase} · {self.mode_title()}"
+
+
+def split_phases(executions: list[dict]) -> list[str | None]:
+    """The phases that get a section each (write, then read), or ``[None]``
+    for a single section when only one IO phase has results."""
+    phases = [p for p in IO_PHASES if any(phase_of(e, p) for e in executions)]
+    return list(phases) if len(phases) > 1 else [None]
+
+
+def section_slug(shape: IoShape, phase: str | None) -> str:
+    """Anchor part of a section: the shape, plus the phase when split."""
+    return f"{shape.slug()}-{phase}" if phase else shape.slug()
 
 
 def io_shapes(executions: list[dict]) -> list[tuple[IoShape, list[dict]]]:
@@ -272,21 +302,31 @@ def latency_metric(key: str) -> Callable:
 class _Sweep:  # pylint: disable=too-many-instance-attributes
     """One IO section's executions and sweep layout."""
 
-    def __init__(self, ctx: GroupContext, shape: IoShape, executions: list[dict]):
+    def __init__(
+        self,
+        ctx: GroupContext,
+        shape: IoShape,
+        executions: list[dict],
+        phase: str | None = None,
+    ):
         self.ctx = ctx
         self.shape = shape
+        self.phase = phase
         self.executions = sort_executions(executions)
         self.ids = execution_ids(self.executions)
         coords = [e[K_COORDS] for e in self.executions]
         self.x, self.others = sweep_axes(coords, IO_DIMS)
         self.combos = sorted({self.combo(c) for c in coords}, key=none_last)
         self.parts = config_parts(len(self.combos))
-        self.phases = [
-            p for p in IO_PHASES if any(phase_of(e, p) for e in self.executions)
-        ]
-        self.anchor = ctx.anchor(shape.slug())
+        self.phases = (
+            [phase]
+            if phase
+            else [p for p in IO_PHASES if any(phase_of(e, p) for e in self.executions)]
+        )
+        self.anchor = ctx.anchor(section_slug(shape, phase))
         self.nodes = node_title(coords)
-        words = [shape.title(), self.nodes, _long_phases(self.executions)]
+        long_phases = _long_phases(self.executions, self.phases)
+        words = [shape.title(phase), self.nodes, long_phases]
         self.title = " · ".join(word for word in words if word)
         self.xlabel = dim_label(self.x, IO_DIMS)
         self.xtype = axis_type(c.get(self.x) for c in coords) if self.x else CATEGORY
@@ -316,10 +356,11 @@ class _Sweep:  # pylint: disable=too-many-instance-attributes
 
     def style(self, index: int, phase: str) -> tuple[str, bool | str]:
         """Colour and dash: phase colours for one combination, else one
-        categorical colour per combination with write dashed."""
+        categorical colour per combination; write is dashed beside read."""
+        dashed = phase == PHASE_WRITE and len(self.phases) > 1
         if len(self.combos) > 1:
-            return category_color(index), lap_dash(index, phase == PHASE_WRITE)
-        return model.PHASE_COLORS[phase], phase == PHASE_WRITE
+            return category_color(index), lap_dash(index, dashed)
+        return model.PHASE_COLORS[phase], dashed
 
     def name(self, combo: tuple, *words: str) -> str:
         """Series name: combination label plus words."""
@@ -584,8 +625,50 @@ _RESULT_COLUMNS = (
     Column("p75 ms", extra=True, digits=3),
     Column("p99 ms", best=MIN, digits=3),
     Column("duration s", extra=True, digits=3),
+    # Per-service spread (elbencho 3.4 --svcstats minmax); n/a before 3.4.
+    Column("slowest host MB/s", extra=True),
+    Column("fastest host MB/s", extra=True),
+    Column("fastest ÷ slowest host", digits=3),
+    Column("slowest host ops/s", extra=True),
+    Column("fastest host ops/s", extra=True),
     Column(_RUN, numeric=False, extra=True),
 )
+_SPREAD_LABELS = (
+    "slowest host MB/s",
+    "fastest host MB/s",
+    "fastest ÷ slowest host",
+    "slowest host ops/s",
+    "fastest host ops/s",
+)
+
+
+def _spread_cells(data: dict) -> list:
+    """Slowest and fastest service rates, their ratio, and slowest and fastest
+    ops/s; n/a without per-service results (before elbencho 3.4)."""
+    services = data.get("services")
+    bytes_spread = services_lib.rate_spread(services, "bytes_per_s") or {}
+    ops_spread = services_lib.rate_spread(services, "ops_per_s") or {}
+    ratio = services_lib.spread_ratio(bytes_spread) or services_lib.spread_ratio(
+        ops_spread
+    )
+    return [
+        sig(scaled(bytes_spread.get("min"), MB)),
+        sig(scaled(bytes_spread.get("max"), MB)),
+        sig(ratio, 3),
+        sig(ops_spread.get("min")),
+        sig(ops_spread.get("max")),
+    ]
+
+
+def _drop_empty_columns(table: Table, labels: Sequence[str]) -> Table:
+    """Drop the named columns when no row has a value (pre-3.4 results)."""
+    for label in labels:
+        index = next((i for i, c in enumerate(table.columns) if c.label == label), None)
+        if index is not None and all(
+            row[index] in (None, NO_VALUE) for row in table.rows
+        ):
+            drop_column(table.columns, table.rows, label)
+    return table
 
 
 def _run_cell(sweep: _Sweep, execution: dict):
@@ -620,6 +703,7 @@ def _result_row(sweep: _Sweep, execution: dict, data: dict) -> list:
         ms("p75"),
         ms(P99_KEY),
         sig(scaled(first.get("elapsed_ms"), MS_PER_S), 3),
+        *_spread_cells(data),
         _run_cell(sweep, execution),
     ]
 
@@ -637,13 +721,17 @@ def results_tables(sweep: _Sweep) -> list[Table]:
             tables.append(
                 _without_fixed_nodes(
                     sweep,
-                    Table(
-                        model.RESULTS_TABLE,
-                        f"{sweep.anchor}-{model.RESULTS_TABLE}-{phase}",
-                        f"{phase.capitalize()} results per configuration — "
-                        f"{sweep.title}. {_BEST_NOTE}",
-                        list(_RESULT_COLUMNS),
-                        rows,
+                    _drop_empty_columns(
+                        Table(
+                            model.RESULTS_TABLE,
+                            f"{sweep.anchor}-{model.RESULTS_TABLE}-{phase}",
+                            f"{phase.capitalize()} results per configuration — "
+                            f"{sweep.title}. {_BEST_NOTE} Host columns: "
+                            "slowest and fastest service (--svcstats minmax).",
+                            list(_RESULT_COLUMNS),
+                            rows,
+                        ),
+                        _SPREAD_LABELS,
                     ),
                 )
             )
@@ -671,13 +759,24 @@ _FAIRNESS_COLUMNS = (
     Column("slow clients", numeric=False),
     Column("lat p50 ms", digits=3),
     Column("lat p90 ms", extra=True, digits=3),
+    Column("lat max ms", digits=3),
     Column("lat max ÷ p50", digits=3),
+    Column("worst client ÷ median lat", digits=3),
+    Column("highest-p99 client", numeric=False),
+    Column("its p99 ÷ fleet p99", digits=3),
     Column(_RUN, numeric=False, extra=True),
+)
+_FAIRNESS_NEW = (
+    "lat max ms",
+    "worst client ÷ median lat",
+    "highest-p99 client",
+    "its p99 ÷ fleet p99",
 )
 
 
-# Columns measured over the steady window: "Jain p50 5 s" to "lat max ÷ p50".
-_STEADY_METRICS = 9
+# Columns measured over the steady window: "Jain p50 5 s" to "lat max ÷ p50"
+# and "worst client ÷ median lat".
+_STEADY_METRICS = 11
 
 
 def _steady_text(live: dict) -> str:
@@ -696,6 +795,30 @@ def _slow_text(live: dict) -> str:
     return f"{persistent}+{transient} of {live.get('clients') or 0}"
 
 
+def _straggler_cells(execution: dict, domain: dict) -> list:
+    """Highest final-p99 client and its ratio to the phase's p99 (the phase's
+    per-service results; plain domains only), n/a without them."""
+    if domain.get(K_MIX) or domain.get(K_OCCURRENCE):
+        return [None, None]
+    phase = phase_of(execution, str(domain.get(K_PHASE))) or {}
+    fleet = (phase.get("latency_us") or {}).get(P99_KEY)
+    found = services_lib.straggler_ratio(phase.get("services"), fleet)
+    if found is None:
+        return [None, None]
+    return [found[0], sig(found[2], 3)]
+
+
+def _per_io_max_ms(live: dict):
+    """The largest single IO's latency (ms), only for elbencho 3.4 domains.
+
+    Older domains' ``latency.max_us`` is the largest interval mean, a
+    different quantity, so their cell stays empty."""
+    latency = live.get("latency") or {}
+    if not latency.get("max_per_io"):
+        return None
+    return sig(scaled(latency.get("max_us"), US_PER_MS), 3)
+
+
 def _fairness_row(sweep: _Sweep, execution: dict, domain: dict) -> list:
     coords = execution[K_COORDS]
     live = domain["live"]
@@ -706,50 +829,65 @@ def _fairness_row(sweep: _Sweep, execution: dict, domain: dict) -> list:
         live.get("clients"),
         _steady_text(live),
     ]
+    tail = [*_straggler_cells(execution, domain), _run_cell(sweep, execution)]
     if steady_span(live) is None:
-        # Everything between is measured over the steady window.
-        return head + [NO_VALUE] * _STEADY_METRICS + [_run_cell(sweep, execution)]
+        # Everything measured over the steady window is n/a.
+        return head + [NO_VALUE] * _STEADY_METRICS + tail
     windows = live.get("fairness") or {}
     latency = live.get("latency") or {}
 
     def jain(window, key):
         return sig(((windows.get(window) or {}).get("jain") or {}).get(key), 4)
 
-    return head + [
-        jain("5s", P50_KEY),
-        jain("5s", MIN),
-        jain("30s", P50_KEY),
-        jain("30s", MIN),
-        sig((windows.get("5s") or {}).get("min_over_median_p10"), 3),
-        _slow_text(live),
-        sig(scaled(latency.get("p50_us"), US_PER_MS), 3),
-        sig(scaled(latency.get("p90_us"), US_PER_MS), 3),
-        sig(latency.get("max_over_p50"), 3),
-        _run_cell(sweep, execution),
-    ]
+    return (
+        head
+        + [
+            jain("5s", P50_KEY),
+            jain("5s", MIN),
+            jain("30s", P50_KEY),
+            jain("30s", MIN),
+            sig((windows.get("5s") or {}).get("min_over_median_p10"), 3),
+            _slow_text(live),
+            sig(scaled(latency.get("p50_us"), US_PER_MS), 3),
+            sig(scaled(latency.get("p90_us"), US_PER_MS), 3),
+            _per_io_max_ms(live),
+            sig(latency.get("max_over_p50"), 3),
+            sig(latency.get("client_ratio_max"), 3),
+        ]
+        + tail
+    )
 
 
 def fairness_tables(sweep: _Sweep) -> list[Table]:
-    """Steady-window fairness: a table per live domain (write, then read),
-    one row per execution."""
+    """Steady-window fairness, collapsed on load: a table per live domain
+    (write, then read), one row per execution."""
     rows: dict[str, list] = {}
     order: dict[str, tuple] = {}
     for execution in sweep.executions:
         for domain in live_domains(execution, sweep.ctx.live_detail):
+            if not in_section(domain.get(K_PHASE), sweep.phase):
+                continue
             label = domain_label(domain)
             order.setdefault(label, domain_order(domain))
             rows.setdefault(label, []).append(_fairness_row(sweep, execution, domain))
     return [
         _without_fixed_nodes(
             sweep,
-            Table(
-                model.FAIRNESS_TABLE,
-                f"{sweep.anchor}-{model.FAIRNESS_TABLE}-{slug(label)}",
-                f"{label.capitalize()} live fairness, steady window only — "
-                f"{sweep.title}. Latency is the fleet mean per interval, not a "
-                "per-IO percentile.",
-                list(_FAIRNESS_COLUMNS),
-                domain_rows,
+            _drop_empty_columns(
+                Table(
+                    model.FAIRNESS_TABLE,
+                    f"{sweep.anchor}-{model.FAIRNESS_TABLE}-{slug(label)}",
+                    f"{label.capitalize()} live fairness, steady window only — "
+                    f"{sweep.title}. Latency columns are the fleet mean per interval, "
+                    "not a per-IO percentile. lat max ms is the largest single IO and is shown "
+                    "only for elbencho 3.4 runs; lat max ÷ p50 is the largest single IO "
+                    "(3.4) or the largest interval mean (older) over p50; the client with "
+                    "the highest p99 is from the final per-service results.",
+                    list(_FAIRNESS_COLUMNS),
+                    domain_rows,
+                    collapsed=True,
+                ),
+                _FAIRNESS_NEW,
             ),
         )
         for label, domain_rows in sorted(rows.items(), key=lambda item: order[item[0]])
@@ -793,7 +931,11 @@ def _runs(sweep: _Sweep) -> list:
     for execution in sweep.executions:
         label = config_label(execution[K_COORDS], IO_DIMS)
         run = build_run(
-            sweep.ctx, sweep.anchor, (sweep.eid(execution), label), execution
+            sweep.ctx,
+            sweep.anchor,
+            (sweep.eid(execution), label),
+            execution,
+            sweep.phase,
         )
         if run:
             sweep.runs[id(execution)] = run.anchor
@@ -801,9 +943,14 @@ def _runs(sweep: _Sweep) -> list:
     return runs
 
 
-def build_section(ctx: GroupContext, shape: IoShape, executions: list[dict]) -> Section:
-    """The section of one group and shape."""
-    sweep = _Sweep(ctx, shape, executions)
+def build_section(
+    ctx: GroupContext,
+    shape: IoShape,
+    executions: list[dict],
+    phase: str | None = None,
+) -> Section:
+    """The section of one group and shape, limited to ``phase`` if given."""
+    sweep = _Sweep(ctx, shape, executions, phase)
     section = Section(
         anchor=sweep.anchor,
         title=sweep.title,
@@ -825,5 +972,9 @@ def build_section(ctx: GroupContext, shape: IoShape, executions: list[dict]) -> 
 
 
 def build_io_sections(ctx: GroupContext, executions: list[dict]) -> list[Section]:
-    """Every IO section of one group."""
-    return [build_section(ctx, shape, items) for shape, items in io_shapes(executions)]
+    """Every IO section of one group: per shape, write then read."""
+    return [
+        build_section(ctx, shape, items, phase)
+        for shape, items in io_shapes(executions)
+        for phase in split_phases(items)
+    ]

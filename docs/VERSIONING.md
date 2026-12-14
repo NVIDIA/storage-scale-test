@@ -58,6 +58,29 @@ Reported by storage-scale-test: v1.4.0
 
 `unknown` covers results recorded before versioning.
 
+## Compatibility
+
+A release is major when it breaks one of two promises:
+
+- **Documented commands keep working.** A documented command that worked,
+  with the same `env.sh`, target, and override files, still works without
+  the user doing more than upgrading this tool. Removing or renaming a
+  documented command, flag, or setting breaks this, as does requiring a
+  newer elbencho or other tool the upgrade does not install. Rejecting input
+  the docs never allowed and that gave wrong results does not, and neither
+  does changing what a command does or writes. Removing output or behavior
+  is judged case by case. CI and other developer tools are exempt.
+- **Recent results still report.** A release reports results from the
+  previous release and from every release in the three months before it.
+  Finish a run or batch (`--resume`, `--status`, `--collect`) with the
+  version that started it.
+
+The `results.json` schema is versioned separately (see
+[MACHINE_READABLE_RESULTS.md](MACHINE_READABLE_RESULTS.md)); its major
+version does not make a release major. Maintainers may judge a change
+either way when these rules don't fit its real impact. Breaking changes go
+under `### Breaking` in the changelog.
+
 ## Releasing
 
 1. Move the `Unreleased` notes in `CHANGELOG.md` under a new
