@@ -25,6 +25,14 @@ section below.
 
 ### Added
 
+- `KUBECTL_NODE_SELECTOR` accepts `|`-separated parts whose nodes are
+  unioned, for example `nodeGroup=cpu|nodeGroup=gpu`; commas still AND labels
+  within a part, and `validate_env.sh` prints each part's node count. An
+  attempt or batch created with a union selector cannot be resumed by an
+  older version, which rejects the selector at render time before creating
+  anything. Worker Pods get no tolerations, so a tainted selected node leaves
+  them Pending.
+
 - Every filesystem report writes `report.html`: one file with charts, sortable
   tables, per-run live detail, and comparisons of sections that differ in one
   setting. Charts load Chart.js from a pinned CDN URL; tables work offline.

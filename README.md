@@ -158,7 +158,7 @@ Authorize `kubectl` for the intended context first:
 ```bash
 export EXECUTION_SUBSTRATE=kubectl
 export KUBECTL_NAMESPACE=storage-scale-test
-export KUBECTL_NODE_SELECTOR='storage-scale-test/worker=true'
+export KUBECTL_NODE_SELECTOR='storage-scale-test/worker=true'  # or 'a=x|b=y' for either
 export KUBECTL_IMAGE_PULL_POLICY=IfNotPresent
 export KUBECTL_RUN_AS_USER=2000
 export KUBECTL_RUN_AS_GROUP=2000

@@ -387,6 +387,29 @@ exit 1
 """
 
 
+_SELECTOR_AFFINITY = {
+    "nodeAffinity": {
+        "requiredDuringSchedulingIgnoredDuringExecution": {
+            "nodeSelectorTerms": [
+                {
+                    "matchExpressions": [
+                        {"key": "storage-test", "operator": "In", "values": ["true"]}
+                    ]
+                }
+            ]
+        }
+    }
+}
+
+
+def test_probe_job_is_placed_by_the_worker_selector(tmp_path):
+    """The probe Job runs where the sequencer would: on a selected node."""
+    assert _run_probe(tmp_path, "kubectl_validate_sequencer_probe").returncode == 0
+    pod = _manifest(tmp_path, "Job", "ns-a", _JOB)["spec"]["template"]["spec"]
+    assert pod["affinity"] == _SELECTOR_AFFINITY
+    assert "nodeSelector" not in pod
+
+
 def _probe_container(tmp_path: Path) -> list[str]:
     """Render the cross-namespace probe Job and return its full argv."""
     result = _run_probe(tmp_path, "kubectl_validate_sequencer_probe ns-b")
@@ -483,7 +506,7 @@ def test_image_check_job_has_no_token_no_api_access_and_the_helper_pod_shape(
     container = pod["containers"][0]
     assert pod["automountServiceAccountToken"] is False
     assert "serviceAccountName" not in pod
-    assert pod["nodeSelector"] == {"storage-test": "true"}
+    assert pod["affinity"] == _SELECTOR_AFFINITY
     assert pod["securityContext"] == {
         "runAsNonRoot": True,
         "runAsUser": 2000,

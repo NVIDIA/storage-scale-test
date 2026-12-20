@@ -388,6 +388,8 @@ def _prerequisites_script(tmp_path, settings, epilogue=""):
             echo DISCOVERY >> {str(calls)!r}
             [[ -z "${{FAKE_DISCOVERY_ERROR:-}}" ]] || {{ echo "$FAKE_DISCOVERY_ERROR" >&2; return 1; }}
             printf 'node-1\\tuid-1\\tamd64\\n' > "$2"
+            [[ -z "${{FAKE_DISCOVERY_PARTS:-}}" ]] \\
+                || printf '%b' "$FAKE_DISCOVERY_PARTS" > "$2.parts"
         }}
         fake_phase() {{
             local delay="FAKE_$1_DELAY" _
@@ -572,6 +574,27 @@ def test_an_unpadded_node_count_is_also_reported_plainly(tmp_path):
     assert (
         "  Kubernetes worker selector: benchmark=true (1 Ready amd64 node(s): node-1)"
     ) in result.stdout.splitlines()
+
+
+def test_a_union_selector_reports_each_part_count(tmp_path):
+    """The usual line stays; each '|' part gets its own count, zero included."""
+    result, errors, _ = _run_registering(
+        tmp_path,
+        settings="KUBECTL_NODE_SELECTOR='role=a|role=b|role=c'",
+        FAKE_DISCOVERY_PARTS="role=a\\tnode-1\\nrole=b\\tnode-1\\n",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert errors == []
+    lines = result.stdout.splitlines()
+    start = lines.index(
+        "  Kubernetes worker selector: role=a|role=b|role=c"
+        " (1 Ready amd64 node(s): node-1)"
+    )
+    assert lines[start + 1 : start + 4] == [
+        "    selector part role=a: 1 Ready node(s)",
+        "    selector part role=b: 1 Ready node(s)",
+        "    selector part role=c: 0 Ready node(s)",
+    ]
 
 
 def test_an_explicit_namespace_in_the_keys_is_the_target_namespace(tmp_path):

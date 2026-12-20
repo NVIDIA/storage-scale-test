@@ -225,11 +225,26 @@ def test_missing_manifest_cannot_downgrade_batch_lifecycle(
 
 @pytest.mark.parametrize(
     "field,override",
-    [("SSH_HOST_LIST_CONTENT", "hosts"), ("SSH_USER", "export SSH_USER=different")],
+    [
+        ("SSH_HOST_LIST_CONTENT", "hosts"),
+        ("SSH_USER", "export SSH_USER=different"),
+        # A single selector widened to a union is drift, not a compatible edit.
+        ("KUBECTL_NODE_SELECTOR", "export KUBECTL_NODE_SELECTOR='benchmark=true|b=c'"),
+    ],
 )
 def test_append_rejects_frozen_environment_drift_without_commit(
     checkout, field, override
 ):
+    if field.startswith("KUBECTL_"):
+        with (checkout / "env.sh").open("a") as environment:
+            environment.write(
+                "\nexport EXECUTION_SUBSTRATE=kubectl\n"
+                'TEST_DIRS=(["test-pvc:data/one"]=1)\n'
+                "export KUBECTL_NAMESPACE=test-ns\n"
+                "export KUBECTL_NODE_SELECTOR=benchmark=true\n"
+                "kubectl_validate_test_dirs() { :; }\n"
+                "kubectl_parse_test_dir_key() { printf 'test-ns\\ttest-pvc\\tdata/one\\n'; }\n"
+            )
     batch = create(checkout)
     manifest = (batch / "batch-manifest.tsv").read_bytes()
     if override == "hosts":

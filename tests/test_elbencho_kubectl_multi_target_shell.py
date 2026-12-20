@@ -536,6 +536,100 @@ def test_two_segment_submit_creates_suspended_jobs_then_the_sequencer(tmp_path):
     assert job["spec"]["template"]["spec"]["automountServiceAccountToken"] is True
 
 
+def _placement(pod: dict) -> list:
+    return [
+        term["matchExpressions"]
+        for term in pod["affinity"]["nodeAffinity"][
+            "requiredDuringSchedulingIgnoredDuringExecution"
+        ]["nodeSelectorTerms"]
+    ]
+
+
+def test_union_selector_attempt_submits_runs_and_collects(tmp_path):
+    """A two-part selector: workers by hostname, the sequencer by either part."""
+    selector = "export KUBECTL_NODE_SELECTOR='role=a|role=b,zone=1'\n"
+    result, state = _submit(tmp_path, selector)
+    assert result.returncode == 0, result.stderr
+    manifests = tmp_path / "manifests"
+    daemonset = yaml.safe_load(
+        (manifests / f"DaemonSet.ns-a.sst-elb-{_ATTEMPT}-workers.yaml").read_text()
+    )
+    pod = daemonset["spec"]["template"]["spec"]
+    assert "nodeSelector" not in pod
+    assert _placement(pod) == [
+        [
+            {
+                "key": "kubernetes.io/hostname",
+                "operator": "In",
+                "values": ["node-a", "node-b"],
+            }
+        ]
+    ]
+    sequencer = yaml.safe_load(
+        (manifests / f"Job.ns-a.sst-elb-{_ATTEMPT}-sequencer.yaml").read_text()
+    )
+    assert _placement(sequencer["spec"]["template"]["spec"]) == [
+        [{"key": "role", "operator": "In", "values": ["a"]}],
+        [
+            {"key": "role", "operator": "In", "values": ["b"]},
+            {"key": "zone", "operator": "In", "values": ["1"]},
+        ],
+    ]
+    metadata = state / "attempts" / _ATTEMPT
+    assert "KUBECTL_NODE_SELECTOR=role=a\\|role=b\\,zone=1" in (
+        metadata / "configuration.sh"
+    ).read_text(encoding="utf-8")
+    status = _bash(
+        _fake_cluster(tmp_path)
+        + f"results={str(state.parent)!r}\n"
+        + "source lib/_batch_functions.sh\n"
+        # The faked bundle population wrote no execution definitions.
+        + f"bundle={str(metadata)!r}/control-bundle\n"
+        + 'mkdir -p "$bundle/executions" "$bundle-s1/executions"\n'
+        + 'for id in 0001 0003; do : > "$bundle/executions/$id.sh"; done\n'
+        + 'for id in 0002 0004; do : > "$bundle-s1/executions/$id.sh"; done\n'
+        + "set_fake job ns-a COMPLETE; set_fake job ns-b COMPLETE\n"
+        + 'kubectl_lifecycle_operation status "$results"\n'
+    )
+    assert status.returncode == 0, status.stderr
+    assert (_keys(status.stdout)["STATE"], _keys(status.stdout)["NEXT_ACTION"]) == (
+        "SUCCESS",
+        "COLLECT",
+    )
+    # Collection never renders placement; it runs with the saved selector.
+    collected, collected_state = _collect(
+        tmp_path / "collect",
+        after='printf "KUBECTL_NODE_SELECTOR=%q\\n" "role=a|role=b,zone=1" '
+        '>> "$metadata/configuration.sh"\n',
+    )
+    assert "COLLECT_EXIT=0" in collected.stdout, collected.stderr
+    assert _local_state(collected_state) == "COLLECTED"
+
+
+def test_resumed_comma_only_configuration_renders_the_same_placement(tmp_path):
+    """A selector saved before unions existed places the sequencer as before."""
+    state = tmp_path / "results" / "kubernetes"
+    state.mkdir(parents=True)
+    result = _bash(
+        _fake_cluster(tmp_path)
+        + _two_segment_attempt(state)
+        + 'printf "KUBECTL_NODE_SELECTOR=%q\\n" storage-test=true,role=client '
+        + '>> "$metadata/configuration.sh"\n'
+        + "KUBECTL_NODE_SELECTOR='other=x|y=z'\n"
+        + '_kubectl_load_saved_attempt "$results" loaded\n'
+        + f"kubectl_render_sequencer_job {_ATTEMPT} {_NONCE} ns-a "
+        + "ns-a sweep-a uid-a ns-b sweep-b uid-b\n"
+    )
+    assert result.returncode == 0, result.stderr
+    pod = yaml.safe_load(result.stdout)["spec"]["template"]["spec"]
+    assert _placement(pod) == [
+        [
+            {"key": "storage-test", "operator": "In", "values": ["true"]},
+            {"key": "role", "operator": "In", "values": ["client"]},
+        ]
+    ]
+
+
 def test_one_namespace_batch_has_one_segment_and_no_sequencer(tmp_path):
     """[S-27] Several targets in one namespace share one segment: no sequencer."""
     results = tmp_path / "filesystem-batch-20260101Z000000"

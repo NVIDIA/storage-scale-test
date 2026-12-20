@@ -182,7 +182,7 @@ compatibility. This design means:
 | Warp | `WARP_THREAD_LIST`, `WARP_OBJ_SIZES`, PUT/GET durations | Object storage sweep parameters |
 | Netbench | `NETBENCH_THREADS`, `NETBENCH_HOST_NIC_GBPS`, `NETBENCH_TARGET_RUNTIME` | Network test parameters |
 | Slurm extras | `SLURM_JOB_NAME_PREFIX`, `SLURM_EXTRA_ARGS`, `SLURM_EXCLUSIVE_USER`, `SLURM_NODE_IGNORES`, `SLURM_NODE_INCLUDES`, `SLURM_JOB_POLL_INTERVAL_SECONDS` | Slurm job customization |
-| Kubernetes | `KUBECTL_NAMESPACE`, `KUBECTL_NODE_SELECTOR`, `KUBECTL_ELBENCHO_IMAGE`, `KUBECTL_IMAGE_PULL_POLICY`, `KUBECTL_RUN_AS_USER`, `KUBECTL_RUN_AS_GROUP`, `KUBECTL_SEQUENCER_IMAGE`, `KUBECTL_SEQUENCER_PROBE_TIMEOUT_SECONDS` | Default namespace for `TEST_DIRS` claims (optional when every key names its namespace), eligible nodes, image (defaults to the pinned elbencho release) and pull policy, workload identity, an optional digest-pinned override (for a mirror) of the default sequencer image that batches spanning namespaces run, and how long `validate_env.sh` waits for its sequencer checks |
+| Kubernetes | `KUBECTL_NAMESPACE`, `KUBECTL_NODE_SELECTOR`, `KUBECTL_ELBENCHO_IMAGE`, `KUBECTL_IMAGE_PULL_POLICY`, `KUBECTL_RUN_AS_USER`, `KUBECTL_RUN_AS_GROUP`, `KUBECTL_SEQUENCER_IMAGE`, `KUBECTL_SEQUENCER_PROBE_TIMEOUT_SECONDS` | Default namespace for `TEST_DIRS` claims (optional when every key names its namespace), eligible nodes (comma-separated labels ANDed; `|`-separated parts unioned), image (defaults to the pinned elbencho release) and pull policy, workload identity, an optional digest-pinned override (for a mirror) of the default sequencer image that batches spanning namespaces run, and how long `validate_env.sh` waits for its sequencer checks |
 
 ### 3.3 Defaults and Compatibility
 
@@ -216,7 +216,7 @@ edit-validate loop:
    | Binary architecture match | `file` on binary vs. the probe's `uname -m` (srun's on Slurm, one SSH session's otherwise) |
    | Filesystem paths use storage distinct from `/` | The same probe compares `stat -c %d` device IDs for every root on one node per probe |
    | Filesystem paths are writable | `test -w` in the same probe |
-   | Kubernetes prerequisites | Claim-qualified `TEST_DIRS` keys; `kubectl`, `flock`, and an active kubectl context; API access and Lease permission in the namespace of `env.sh`'s `TEST_DIRS`, which must carry the `kubernetes.io/metadata.name` label (Kubernetes 1.21+); per-claim identity (Bound, RWX, Filesystem volume mode; reports its bound PV); Ready nodes matching `KUBECTL_NODE_SELECTOR`; one short-lived Job that mounts all of its claims and checks the image, UID/GID, required tools, and read/write per root; sequencer server version (1.24+), RBAC, and image as warnings, and with `--sequencer` the full probe as errors (one namespace needs none of them) |
+   | Kubernetes prerequisites | Claim-qualified `TEST_DIRS` keys; `kubectl`, `flock`, and an active kubectl context; API access and Lease permission in the namespace of `env.sh`'s `TEST_DIRS`, which must carry the `kubernetes.io/metadata.name` label (Kubernetes 1.21+); per-claim identity (Bound, RWX, Filesystem volume mode; reports its bound PV); Ready nodes matching `KUBECTL_NODE_SELECTOR` (with a count per `|` part); one short-lived Job that mounts all of its claims and checks the image, UID/GID, required tools, and read/write per root; sequencer server version (1.24+), RBAC, and image as warnings, and with `--sequencer` the full probe as errors (one namespace needs none of them) |
    | Existing toolset Kubernetes objects | Read-only listing of objects labeled `app.kubernetes.io/name=storage-scale-test`; informational (may warn), never fails validation |
    | S3 credentials and bucket access | `s3test` binary |
    | S3 bucket emptiness | Object count check (warning if non-empty) |
@@ -318,7 +318,9 @@ point. `EXECUTION_SUBSTRATE` is required; there is no implicit default:
   `[namespace/]claim:path` keys of `TEST_DIRS` (§4.3).
 
 The Kubernetes substrate does not provision storage or require host-networked
-Pods. It selects Ready nodes with `KUBECTL_NODE_SELECTOR`, uses ordinary Pod
+Pods. It selects Ready nodes with `KUBECTL_NODE_SELECTOR` (one node query per
+`|` part, merged by name; worker Pods are pinned by hostname affinity and the
+sequencer Job by one node-affinity term per part), uses ordinary Pod
 networking for elbencho's coordination port, and runs the workload as the
 configured non-root UID/GID. Elbencho validation, worker, and coordinator Pods
 request `seccompProfile.type: Unconfined` so Linux AIO is not rejected by a

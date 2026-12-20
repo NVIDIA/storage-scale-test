@@ -87,6 +87,11 @@ configuration before expensive work. Non-obvious invariants:
   backing storage on that node, not that the path is itself the mountpoint.
 - Kubernetes `TEST_DIRS` keys are `[namespace/]claim:path`
   ([below](#storage-targets-and-claims)).
+- `KUBECTL_NODE_SELECTOR` parts separated by `|` are unioned: discovery
+  queries each part, merges by node name, and writes `nodes.tsv.parts`
+  (part, node) beside `nodes.tsv` for unions only; `nodes.tsv` keeps three
+  columns because endpoint discovery reads it strictly. Workers are placed by
+  hostname affinity alone; sequencer Jobs use one affinity term per part.
 
 ### Target and workload override files
 
