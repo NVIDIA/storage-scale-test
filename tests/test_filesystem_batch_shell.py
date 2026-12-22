@@ -1158,3 +1158,20 @@ def test_delete_only_names_the_supported_substrates(checkout):
         "--delete-only supports EXECUTION_SUBSTRATE=ssh or slurm (current: kubectl)"
         in result.stderr
     )
+
+
+@pytest.mark.parametrize("operation", ["--start", "--resume"])
+def test_batch_rejects_a_saved_elbencho_older_than_the_floor(checkout, operation):
+    binary = checkout / "utils/elbencho"
+    version = Path(f"{binary}.fake-version")
+    version.write_text("3.4-1", encoding="utf-8")
+    binary.write_text(
+        binary.read_text(encoding="utf-8").replace("3.4-1", '$(cat "$0.fake-version")'),
+        encoding="utf-8",
+    )
+    batch = create(checkout)
+    version.write_text("3.2-1", encoding="utf-8")
+    result = launch(checkout, IO, operation, batch)
+    assert result.returncode != 0
+    assert "3.2-1" in result.stderr and "3.4-1 or newer is required" in result.stderr
+    assert not (batch / "batch-sealed.sha256").exists()

@@ -31,9 +31,10 @@ Kubernetes users should also read the
 [reporting](#filesystem-reporting); tuned settings live in the
 [benchmark recipes](../BENCHMARK_RECIPES_FILESYSTEM.md).
 
-SSH and Slurm require an elbencho binary for each client architecture under
+SSH and Slurm require an elbencho binary (3.4-1 or newer, enforced by
+`validate_env.sh` and each run) for each client architecture under
 `utils/` and filesystems mounted at the same paths on every client. Kubernetes
-uses an elbencho image (default `docker.io/breuner/elbencho:v3.2-1`) and
+uses an elbencho image (default `docker.io/breuner/elbencho:v3.4-1`) and
 claim-qualified test roots instead; see [Kubernetes setup](#kubernetes-setup).
 For SSH or Slurm, configure one test root:
 
@@ -1026,7 +1027,7 @@ TEST_DIRS=(["vendor-b/data:scale-test"]=1)       # claim data in vendor-b
   The coordinator itself has no Kubernetes API credentials.
 - The elbencho image supports your nodes and is usable under the pull policy
   with any required registry credentials. `KUBECTL_ELBENCHO_IMAGE` defaults to
-  `docker.io/breuner/elbencho:v3.2-1`; set it only for another image or a
+  `docker.io/breuner/elbencho:v3.4-1`; set it only for another image or a
   mirror. `Never` requires preloading; `Always` requires a digest-pinned
   image, so not the default tag.
 
@@ -1068,6 +1069,16 @@ defines supported recovery, diagnostics, and remaining acceptance gates.
 
 ## Upgrading from v2.1.0
 
+- elbencho 3.4-1 or newer is required. New tarballs and the default
+  Kubernetes image include it; in a checkout, run
+  `utils/build/fetch_elbencho.sh`, which replaces older downloads. Rebuild
+  custom binaries and update an older `KUBECTL_ELBENCHO_IMAGE`. Results from
+  older elbencho still report.
+- If `build_tarball.sh` warns that a download failed, the tarball omits
+  binaries known to be too old but still ships one it "cannot verify"
+  (typically the other architecture's). Before deploying, run
+  `utils/elbencho --version` (x86_64) or `utils/elbencho.aarch64 --version`
+  (ARM64) on a host of the target architecture.
 - Filesystem reports drop `--markdown`. Open `report.html`, which every
   report writes, instead. Netbench and Warp keep `--markdown`.
 - Report several result directories with `extract-filesystem.py` and an

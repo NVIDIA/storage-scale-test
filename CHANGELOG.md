@@ -25,6 +25,11 @@ section below.
 
 ### Breaking
 
+- elbencho 3.4-1 or newer is required (default image and downloads:
+  v3.4-1). `validate_env.sh` and every launcher that runs elbencho check
+  it. Fetching or building a tarball replaces older downloads; if that
+  download fails, the tarball can still include an old binary whose version
+  the build host cannot verify (it warns).
 - Filesystem reports drop `--markdown`; open `report.html` instead. Netbench
   and Warp keep `--markdown`.
 - Several input directories need an `--output-dir` that is not one of them.
