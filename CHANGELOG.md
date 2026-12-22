@@ -23,6 +23,23 @@ section below.
 
 ## Unreleased
 
+### Breaking
+
+- elbencho 3.4-1 or newer is required (default image and downloads:
+  v3.4-1). `validate_env.sh` and every launcher that runs elbencho check
+  it. Fetching or building a tarball replaces older downloads; if that
+  download fails, the tarball can still include an old binary whose version
+  the build host cannot verify (it warns).
+- Netbench (beta) nodes must share an IP subnet, and firewalls must allow
+  peer TCP on OS-chosen ports, not `NETBENCH_PORT` plus 1000: elbencho 3.4
+  changed both. See
+  [Network requirements](docs/NETWORK_TESTING.md#network-requirements).
+- Filesystem reports drop `--markdown`; open `report.html` instead. Netbench
+  and Warp keep `--markdown`.
+- Several input directories need an `--output-dir` that is not one of them.
+
+See [Upgrading from v2.1.0](docs/FILESYSTEM_TESTING.md#upgrading-from-v210).
+
 ### Added
 
 - `KUBECTL_NODE_SELECTOR` accepts `|`-separated parts whose nodes are
@@ -47,18 +64,33 @@ section below.
   `extract-mdtest-elbencho.py` are now its internal engines.
 - `results.json` schema 1.1 adds what the text reports read: every live
   domain, producer versions, mdtest commands, and settings text.
+- Reports show elbencho 3.4 detail: each client's IOPS and IO latency, the
+  slowest single IO, and each service's final latency and completion time.
+  `report.html` charts them. Older results report as before.
 
-### Changed (breaking)
+### Changed
 
+- elbencho results are saved as `.json` instead of `.csv`; `.csv` results
+  still report.
+- `results.json` schema 2.0 adds the per-client and per-service data above.
+  For elbencho 3.4 runs, live `latency.max_us` is the slowest single IO, not
+  the slowest interval average. `--from-json` reads schema 1.x and 2.x.
 - Filesystem reports always write `results.json`, `report.html`,
-  `report.txt`, and PNGs, and `--live-detail` defaults to `full`. `--to-json`
-  and `--markdown` are removed from filesystem reports; netbench and Warp
-  keep `--markdown`.
-- Several input directories need an `--output-dir` that is not one of them.
+  `report.txt`, and PNGs, so `--to-json` is removed; `--live-detail`
+  defaults to `full`.
 - A batch's `reports/report.html` replaces `reports/index.md`.
 
 ### Fixed
 
+- Netbench (beta) works with elbencho 3.4, and exits nonzero when any run
+  fails (it exited 0).
+- Live steady-window latency leaves out the sample at the window's start,
+  as throughput does, so a warm-up spike no longer sets its maximum.
+- A Slurm site message on `sbatch`'s stderr no longer corrupts the job ID,
+  which made launchers abandon a running coordinator.
+- Reports no longer crash (`BrokenProcessPool`) on hosts with a low
+  per-user process limit: numpy no longer starts a thread per CPU in every
+  report process.
 - Results saved before prepared batches report correctly (an empty
   `executions/` directory, an older `env_used.yaml`).
 - Metadata reports reject a malformed `--only-nodes` or `--only-threads`

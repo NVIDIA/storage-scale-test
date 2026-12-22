@@ -106,10 +106,11 @@ controls appropriate for their environment.
   that attempt's Jobs. A sweep's control bundle and run state live on a claim
   and are executed by the coordinator Pod.
 - Temporary benchmark listeners: filesystem and network tests start
-  `elbencho --service` on port 1611 or `$NETBENCH_PORT`. Multi-node Warp object
-  tests start clients listening on `0.0.0.0:7761`. Kubernetes worker Pods listen
-  on TCP 1611 on their Pod IP; an attempt-scoped NetworkPolicy admits only that
-  attempt's coordinator where the CNI enforces policy.
+  `elbencho --service` on port 1611 or `$NETBENCH_PORT`; netbench servers also
+  listen on OS-chosen data ports. Multi-node Warp object tests start clients
+  listening on `0.0.0.0:7761`. Kubernetes worker Pods listen on TCP 1611 on
+  their Pod IP; an attempt-scoped NetworkPolicy admits only that attempt's
+  coordinator where the CNI enforces policy.
 - Resume and replay: `storage-tests/fs/nv-elbencho-sweep.sh` and
   `storage-tests/fs/sbatch/_nv-elbencho-coordinator.sh` source a generated
   `env_used.sh` sidecar from a results directory when resuming a sweep.

@@ -87,7 +87,7 @@ from lib.report_html.common import (
 )
 from lib.report_html.mdtest import MdShape, md_shapes
 from lib.report_html.model import slug
-from lib.report_html.sweep import IoShape, io_shapes
+from lib.report_html.sweep import IoShape, io_shapes, section_slug, split_phases
 from lib.reporting_common import natural_key
 from lib.results_document import LoadedDocument
 from lib.setting_relevance import RunContext, relevant_settings, run_context
@@ -195,8 +195,16 @@ class Candidate:  # pylint: disable=too-many-instance-attributes
 
     @property
     def anchor(self) -> str:
-        """The anchor of this candidate's section."""
+        """The identity of this candidate: its shape's anchor."""
         return self.ctx.anchor(self.shape.slug())
+
+    @property
+    def link(self) -> str:
+        """The anchor of this candidate's (first) report section."""
+        if isinstance(self.shape, IoShape):
+            phase = split_phases(self.executions)[0]
+            return self.ctx.anchor(section_slug(self.shape, phase))
+        return self.anchor
 
     @property
     def dims(self) -> tuple:

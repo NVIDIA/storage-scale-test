@@ -157,6 +157,8 @@ maybe_restart_netbench_services_slurm() {
 }
 
 # Run the benchmark loop: iterations → thread counts
+total_runs=0
+failed_runs=0
 for ((iteration = 1; iteration <= NETBENCH_ITERATIONS; iteration++)); do
     echo "=== Iteration $iteration of $NETBENCH_ITERATIONS ==="
 
@@ -169,11 +171,10 @@ for ((iteration = 1; iteration <= NETBENCH_ITERATIONS; iteration++)); do
         # Export per-invocation variables
         export thread_count iteration
 
-        run_netbench_half_half
+        ((++total_runs))
+        run_netbench_half_half || ((++failed_runs))
     done
 done
-
-echo "Netbench sweep complete."
 
 # Stop elbencho services on all nodes
 if [[ "$SLURM_JOB_NUM_NODES" -gt 1 ]]; then
@@ -183,3 +184,10 @@ if [[ "$SLURM_JOB_NUM_NODES" -gt 1 ]]; then
         stop_elbencho_services_srun "$SRUN_SECONDARY_PID" "$secondary_port"
     fi
 fi
+
+if ((failed_runs > 0)); then
+    echo "Error: $failed_runs of $total_runs netbench runs failed" >&2
+    exit 1
+fi
+
+echo "Netbench sweep complete."

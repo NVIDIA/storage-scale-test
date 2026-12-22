@@ -165,23 +165,30 @@ run_ssh_single "${SSH_NODELIST%%,*}" "$status_dir/netbench.rc" "/dev/stdout" "" 
 # Process exit status and retrieve files
 netbench_rc_file="$status_dir/netbench.rc"
 netbench_rc=$(cat "$netbench_rc_file" 2>/dev/null || echo "1")
-if [[ "$netbench_rc" -ne 0 ]]; then
+if [[ "$netbench_rc" != 0 ]]; then
     echo "Error: Failed to run netbench (rc=$netbench_rc)" >&2
 fi
 
 # Copy results from remote
+copy_rc=0
 (
     if ! cd "$output_dir_dirname"; then
         echo "Error: Failed to cd into '$output_dir_dirname'" >&2
-    else
-        run_ssh_single "${SSH_NODELIST%%,*}" "$status_dir/tar.rc" "/dev/stdout" "" "" \
-            tar -czf - "${output_dir_basename}" | tar -xzf -
-        tar_rc=$(cat "$status_dir/tar.rc" 2>/dev/null || echo "1")
-        if [[ "$tar_rc" -ne 0 ]]; then
-            echo "Error: Failed to copy results (rc=$tar_rc)" >&2
-        fi
+        exit 1
     fi
-)
+    run_ssh_single "${SSH_NODELIST%%,*}" "$status_dir/tar.rc" "/dev/stdout" "" "" \
+        tar -czf - "${output_dir_basename}" | tar -xzf -
+    extract_rc=$?
+    tar_rc=$(cat "$status_dir/tar.rc" 2>/dev/null || echo "1")
+    if [[ "$tar_rc" != 0 ]]; then
+        echo "Error: Failed to copy results (rc=$tar_rc)" >&2
+        exit 1
+    fi
+    if [[ $extract_rc -ne 0 ]]; then
+        echo "Error: Failed to extract results (rc=$extract_rc)" >&2
+        exit 1
+    fi
+) || copy_rc=1
 
 # Stop elbencho services and watchdogs on all nodes
 echo "Stopping elbencho services..."
@@ -206,4 +213,7 @@ fi
 # Cleanup
 rm -rf "$status_dir"
 
+if [[ "$netbench_rc" != 0 || $copy_rc -ne 0 ]]; then
+    exit 1
+fi
 exit 0

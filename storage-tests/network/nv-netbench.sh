@@ -93,7 +93,7 @@ OUTPUT:
   Results are written to \$RESULTS_DIR/netbench-<mode>-<datestamp>/
   Each configuration produces:
     - netbench-<mode>-c_<nodes>-t_<threads>_<datestamp>_iter<N>.out
-    - netbench-<mode>-c_<nodes>-t_<threads>_<datestamp>_iter<N>.csv
+    - netbench-<mode>-c_<nodes>-t_<threads>_<datestamp>_iter<N>.json
 
 EOF
     exit "${1:-1}"
@@ -219,6 +219,8 @@ if [[ -z "${NETBENCH_ITERATIONS:-}" ]] || [[ "$NETBENCH_ITERATIONS" -lt 1 ]]; th
     exit 1
 fi
 
+elbencho_check_binary_version "$ELBENCHO" || exit 1
+
 # Mode abbreviation for directory naming
 if [[ "$bidirectional" == "true" ]]; then
     mode_abbrev="bidir"
@@ -272,6 +274,9 @@ elif [ -n "$SSH_ENABLED" ]; then
 fi
 
 JOBID=""
+job_ids=()
+job_nodes=()
+sweep_rc=0
 
 for nodes in "${node_counts[@]}"; do
     if [ -n "$SLURM_ENABLED" ]; then
@@ -283,16 +288,30 @@ for nodes in "${node_counts[@]}"; do
                     "$OUTPUT_DIR" "$bidirectional"; then
             exit 1
         fi
+        job_ids+=("$JOBID")
+        job_nodes+=("$nodes")
     fi
 
     if [ -n "$SSH_ENABLED" ]; then
         # Run the job over ssh
-        choose_N_ssh_hosts "$nodes"
-        ssh/_nv-netbench.sh "$OUTPUT_DIR" "$bidirectional"
+        if ! choose_N_ssh_hosts "$nodes" ||
+                ! ssh/_nv-netbench.sh "$OUTPUT_DIR" "$bidirectional"; then
+            echo "Error: netbench failed on $nodes nodes" >&2
+            sweep_rc=1
+        fi
     fi
 done
 
 if [ -n "$SLURM_ENABLED" ]; then
-    tail_until_complete "$JOBID" "${log_files[@]}"
-    exit $?
+    tail_until_complete "$JOBID" "${log_files[@]}" || sweep_rc=1
+    # Jobs run in order (afterany), so every earlier job is terminal by now.
+    for ((i = 0; i < ${#job_ids[@]} - 1; i++)); do
+        state=$(slurm_job_main_state "${job_ids[i]}")
+        if [[ "$state" != COMPLETED* ]]; then
+            echo "Error: netbench job ${job_ids[i]} (${job_nodes[i]} nodes) failed: ${state:-state unknown}" >&2
+            sweep_rc=1
+        fi
+    done
 fi
+
+exit "$sweep_rc"

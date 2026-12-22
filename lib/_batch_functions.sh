@@ -839,6 +839,7 @@ _elbencho_batch_validate_executable() {
     [[ "$saved" == "$(_elbencho_batch_sha256 "$ELBENCHO")" ]] || {
         _elbencho_batch_error "saved executable content changed: $ELBENCHO; prepare a new batch"; return 1;
     }
+    elbencho_check_binary_version "$ELBENCHO" || return 1
 }
 
 _elbencho_batch_validate_cell() (

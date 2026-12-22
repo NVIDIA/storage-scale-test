@@ -386,7 +386,7 @@ def _caption(compare_set: CompareSet, several: bool) -> str:
 def _comparison(compare_set: CompareSet, anchor: str, several: bool) -> Comparison:
     charts = _SetCharts(compare_set, anchor, several)
     members = [
-        Link(f"{label} ({member.ref(several)})", f"#{member.anchor}")
+        Link(f"{label} ({member.ref(several)})", f"#{member.link}")
         for label, member in zip(charts.labels, compare_set.members)
     ]
     caption = _caption(compare_set, several)
