@@ -17,8 +17,7 @@ limitations under the License.
 
 # AGENTS.md
 
-Canonical instructions for AI coding agents; `CLAUDE.md` imports this file.
-Humans: start with [README.md](README.md). Depth lives in docs to read on demand:
+Depth lives in docs to read on demand:
 - Coding standards (Python/shell detail, linting): [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md)
 - Architecture, design decisions, error patterns, recent work: [docs/CONTEXT.md](docs/CONTEXT.md) — read before non-trivial work; update it afterward.
 
@@ -31,10 +30,8 @@ cost-efficient model that can do it well.
 ## What this is
 
 Shell and Python tooling that runs distributed storage benchmarks across a fleet
-of client nodes and turns the raw output into readable tables and plots. It
-orchestrates third-party benchmark binaries (elbencho for filesystem/network,
-Warp for S3-compatible object storage) as **separate processes** — they are
-**never bundled or vendored** into this repo; users download or build them.
+of client nodes and turns the raw output into tables and plots, invoking
+elbencho (filesystem/network) and Warp (S3) as separate processes.
 
 ## Architecture
 
@@ -44,31 +41,18 @@ Warp for S3-compatible object storage) as **separate processes** — they are
 - `utils/` — self-bootstrapping Python result tools (`extract-*.py`) and build helpers (`build_tarball.sh`, `build/`).
 - `tests/` — `pytest` unit tests (Python and shell).
 - `integration-tests/` — kind-based real-infrastructure lifecycle (see its README).
-- `docs/` — user guides (`*_TESTING.md`, `HTML_REPORT.md`, `MACHINE_READABLE_RESULTS.md`, `VERSIONING.md`), `KUBERNETES_ELBENCHO_LIFECYCLE.md`, `DESIGN.md`, `REQUIREMENTS.md`, `ARCHITECTURE_DIAGRAMS.md`, `CONTEXT.md`, `CODING_STANDARDS.md`, `plans/` (unimplemented proposals only).
-- Config is environment-driven (`env.sh`); `EXECUTION_SUBSTRATE` explicitly
-  selects Slurm, passwordless SSH, or kubectl for filesystem sweeps.
-
-## Setup
-
-```bash
-cp env.sh.template env.sh        # then edit for your environment
-python3 -m venv .venv && . .venv/bin/activate
-pip install -r requirements.txt  # matplotlib, numpy, PyYAML, zstandard
-./validate_env.sh                # iterate until it runs cleanly
-```
-
-See the README "Getting started" section for the full quickstart and
-[BENCHMARK_RECIPES_FILESYSTEM.md](BENCHMARK_RECIPES_FILESYSTEM.md) for tuned settings.
+- `docs/` — user guides and design docs; `plans/` holds unimplemented proposals only.
+- Config is environment-driven (`env.sh`, from `env.sh.template`);
+  `EXECUTION_SUBSTRATE` selects Slurm, passwordless SSH, or kubectl for
+  filesystem sweeps.
 
 ## Checks (run before committing)
 
-CI lint and pytest must find nothing these checks missed. Commit or push only
-after the full script exits 0; judge it by exit status and full output, never a
-grep of the score. Report any failure you cannot fix.
-
-```bash
-./utils/run_ci_checks.sh
-```
+Commit or push only after `./utils/run_ci_checks.sh` exits 0; judge it by exit
+status and full output, never a grep of the score. Report any failure you
+cannot fix. Run tests and lint only through this script or an environment
+populated from both requirements files; ambient tooling, preloaded sandbox
+packages, and `.venv-ci` do not prove CI readiness.
 
 After changing `.github/`, parse every `.yml`/`.yaml` beneath it with a YAML
 parser. After changing shell traps or signals, also run pytest as non-root
@@ -81,17 +65,11 @@ never skip required tooling.
 The script reuses `.venv-ci` with the pinned tools. Pass `lint`, `compliance`,
 `shellcheck`, `black`, `pylint`, or `pytest` to run one check. Set
 `CI_CHECK_JOBS=1` in a constrained sandbox; in a network-restricted one, set
-`CI_BOOTSTRAP=0` and use `CI_PYTHON`/`CI_SHELLCHECK`. Run tests and lint only
-through this script or an environment populated from both requirements files;
-ambient tooling, preloaded sandbox packages, and `.venv-ci` do not prove CI
-readiness. When changing runtime imports or CI entry points, also reproduce the
-workflow's dependency bootstrap and smoke-test its command in a clean
-environment.
+`CI_BOOTSTRAP=0` and use `CI_PYTHON`/`CI_SHELLCHECK`. When changing runtime
+imports or CI entry points, also reproduce the workflow's dependency bootstrap
+and smoke-test its command in a clean environment.
 
-`black` must be 25.9.0+; `pylint` must report zero messages (its score rounds
-to 10.00 despite a warning). Details: [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md).
-
-## Key conventions (non-obvious; don't restate linter-enforced rules)
+## Key conventions
 
 - **Do not vendor third-party binaries or code** (elbencho is GPL-3.0, Warp is
   AGPL-3.0). They are invoked as separate processes; keep it that way.
@@ -110,8 +88,7 @@ to 10.00 despite a warning). Details: [docs/CODING_STANDARDS.md](docs/CODING_STA
 
 ## Pull requests
 
-Wrap commit-message lines at about 72 characters.
-
-No external contributions currently. Maintainer PRs: stay focused, pass the
-checks above, and update `README.md`/`docs/` when behavior or configuration
-changes.
+Wrap commit-message lines at about 72 characters. Keep PRs focused; update
+`README.md`/`docs/` when behavior or configuration changes. Log user-visible
+changes under `CHANGELOG.md` `Unreleased`; `### Breaking` follows
+[docs/VERSIONING.md](docs/VERSIONING.md#compatibility).

@@ -23,6 +23,14 @@ section below.
 
 ## Unreleased
 
+### Breaking
+
+- Filesystem reports drop `--markdown`; open `report.html` instead. Netbench
+  and Warp keep `--markdown`.
+- Several input directories need an `--output-dir` that is not one of them.
+
+See [Upgrading from v2.1.0](docs/FILESYSTEM_TESTING.md#upgrading-from-v210).
+
 ### Added
 
 - Every filesystem report writes `report.html`: one file with charts, sortable
@@ -39,13 +47,11 @@ section below.
 - `results.json` schema 1.1 adds what the text reports read: every live
   domain, producer versions, mdtest commands, and settings text.
 
-### Changed (breaking)
+### Changed
 
 - Filesystem reports always write `results.json`, `report.html`,
-  `report.txt`, and PNGs, and `--live-detail` defaults to `full`. `--to-json`
-  and `--markdown` are removed from filesystem reports; netbench and Warp
-  keep `--markdown`.
-- Several input directories need an `--output-dir` that is not one of them.
+  `report.txt`, and PNGs, so `--to-json` is removed; `--live-detail`
+  defaults to `full`.
 - A batch's `reports/report.html` replaces `reports/index.md`.
 
 ### Fixed
