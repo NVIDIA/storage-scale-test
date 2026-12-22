@@ -58,6 +58,9 @@ See [Upgrading from v2.1.0](docs/FILESYSTEM_TESTING.md#upgrading-from-v210).
 
 - A Slurm site message on `sbatch`'s stderr no longer corrupts the job ID,
   which made launchers abandon a running coordinator.
+- Reports no longer crash (`BrokenProcessPool`) on hosts with a low
+  per-user process limit: numpy no longer starts a thread per CPU in every
+  report process.
 - Results saved before prepared batches report correctly (an empty
   `executions/` directory, an older `env_used.yaml`).
 - Metadata reports reject a malformed `--only-nodes` or `--only-threads`
