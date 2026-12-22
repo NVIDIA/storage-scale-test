@@ -51,9 +51,17 @@ See [Upgrading from v2.1.0](docs/FILESYSTEM_TESTING.md#upgrading-from-v210).
   `extract-mdtest-elbencho.py` are now its internal engines.
 - `results.json` schema 1.1 adds what the text reports read: every live
   domain, producer versions, mdtest commands, and settings text.
+- Reports show elbencho 3.4 detail: each client's IOPS and IO latency, the
+  slowest single IO, and each service's final latency and completion time.
+  Older results report as before.
 
 ### Changed
 
+- elbencho results are saved as `.json` instead of `.csv`; `.csv` results
+  still report.
+- `results.json` schema 2.0 adds the per-client and per-service data above.
+  For elbencho 3.4 runs, live `latency.max_us` is the slowest single IO, not
+  the slowest interval average. `--from-json` reads schema 1.x and 2.x.
 - Filesystem reports always write `results.json`, `report.html`,
   `report.txt`, and PNGs, so `--to-json` is removed; `--live-detail`
   defaults to `full`.
@@ -61,6 +69,9 @@ See [Upgrading from v2.1.0](docs/FILESYSTEM_TESTING.md#upgrading-from-v210).
 
 ### Fixed
 
+- Netbench (beta) works with elbencho 3.4.
+- Live steady-window latency leaves out the sample at the window's start,
+  as throughput does, so a warm-up spike no longer sets its maximum.
 - A Slurm site message on `sbatch`'s stderr no longer corrupts the job ID,
   which made launchers abandon a running coordinator.
 - Reports no longer crash (`BrokenProcessPool`) on hosts with a low
