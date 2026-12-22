@@ -36,7 +36,8 @@ capacity, then permanently seals the manifest before entering the attempt
 lifecycle below. A sealed batch remains immutable after submission failure. Its
 saved profile freezes what the groups share: `KUBECTL_NAMESPACE` (the default
 namespace of keys that name none; optional when every key names its namespace),
-the node selector, image, pull policy, workload identity, and
+the node selector (a union selector is a different selector), image, pull
+policy, workload identity, and
 `KUBECTL_SEQUENCER_IMAGE`, which is frozen as the image it resolves to (the
 built-in default when unset) so that neither a later `env.sh` edit nor a newer
 default changes how a prepared batch sequences its namespaces. Each group's
@@ -265,7 +266,9 @@ identity check still reports that claim as `IDENTITY_MISMATCH`.
 
 Every rendered manifest quotes its name, namespace, node, claim, image and
 node-selector strings, so valid names such as `123`, `1.5`, `yes`, `on` or
-`null` stay YAML strings.
+`null` stay YAML strings. The selector is rendered as node-affinity
+`matchExpressions` with quoted `In` values, one term per `|` part, so an empty
+label value is `[""]`.
 
 Prepare walks the segments in order through each phase: the cluster identity
 of every claim, one node discovery, a transfer helper per segment with path

@@ -273,7 +273,7 @@ declare -A TEST_DIRS=(
   [team-a/lustre-a:bench/primary]=2
   [team-a/lustre-b:/bench//secondary/]=1
 )
-export KUBECTL_NODE_SELECTOR=storage-test=true
+export KUBECTL_NODE_SELECTOR='storage-test=true|role=b,zone=1'
 export KUBECTL_ELBENCHO_IMAGE=example.invalid/elbencho@sha256:abc
 export KUBECTL_IMAGE_PULL_POLICY=Never
 export KUBECTL_RUN_AS_USER=2000
@@ -315,6 +315,13 @@ export ELBENCHO_ALL_NODES_ACCESS_ALL_DATA=0
             self.assertIn("export KUBECTL_NAMESPACE=team-a", shell_snapshot)
             self.assertIn("KUBECTL_MAPPED_TEST_DIRS", shell_snapshot)
             self.assertNotIn("KUBECTL_PV", shell_snapshot)
+            self.assertEqual(
+                loaded["KUBECTL_NODE_SELECTOR"], "storage-test=true|role=b,zone=1"
+            )
+            self.assertIn(
+                "export KUBECTL_NODE_SELECTOR=storage-test=true\\|role=b\\,zone=1",
+                shell_snapshot,
+            )
 
     def test_mdtest_elbencho_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:

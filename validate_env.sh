@@ -803,6 +803,17 @@ _check_kubectl_worker_nodes() {
     node_names=$(cut -f1 "$nodes_path" | paste -sd, -)
     validate_detail '  Kubernetes worker selector: %s (%s Ready %s node(s): %s)\n' \
         "$KUBECTL_NODE_SELECTOR" "$node_count" "$node_arch" "$node_names"
+    if [[ -f "$nodes_path.parts" ]]; then
+        local part part_count
+        local -a parts=()
+        IFS='|' read -ra parts <<< "$KUBECTL_NODE_SELECTOR"
+        for part in "${parts[@]}"; do
+            part_count=$(cut -f1 "$nodes_path.parts" | grep -cxF -- "$part") || true
+            validate_detail '    selector part %s: %s Ready node(s)\n' "$part" "$part_count"
+            [[ "$part_count" -gt 0 ]] \
+                || register_warning "Kubernetes worker selector part $part matched no Ready nodes"
+        done
+    fi
     _VALIDATE_KUBECTL_NODES="$node_count Ready $node_arch node"
     [[ "$node_count" -eq 1 ]] || _VALIDATE_KUBECTL_NODES+="s"
     rm -rf -- "$nodes_dir"

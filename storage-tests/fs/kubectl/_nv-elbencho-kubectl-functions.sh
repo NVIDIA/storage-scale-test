@@ -396,12 +396,40 @@ kubectl_validate_label_key() {
     kubectl_validate_label_name "$name"
 }
 
+# A selector is one or more '|'-separated parts whose node sets are unioned;
+# each part is comma-separated key=value labels that must all match.
 kubectl_validate_node_selector() {
     local selector="$1"
     [[ -n "$selector" ]] || {
         echo "Error: KUBECTL_NODE_SELECTOR is required" >&2
         return 1
     }
+    # read stops at a newline, which would silently drop the later parts.
+    [[ "$selector" != *$'\n'* ]] || {
+        echo "Error: KUBECTL_NODE_SELECTOR must be a single line" >&2
+        return 1
+    }
+    local -A seen_parts=()
+    local -a parts=()
+    local part
+    IFS='|' read -ra parts <<< "$selector"
+    [[ "$selector" != *'|' ]] || parts+=("")
+    for part in "${parts[@]}"; do
+        if [[ -z "$part" || "$part" =~ ^[[:space:]]|[[:space:]]$ ]]; then
+            printf 'Error: empty or padded Kubernetes selector part: %q\n' "$part" >&2
+            return 1
+        fi
+        if [[ -v seen_parts["$part"] ]]; then
+            echo "Error: duplicate Kubernetes selector part: $part" >&2
+            return 1
+        fi
+        seen_parts["$part"]=1
+        _kubectl_validate_node_selector_part "$part" || return 1
+    done
+}
+
+_kubectl_validate_node_selector_part() {
+    local selector="$1"
     local -A seen=()
     local -a expressions=()
     local expression key value
@@ -3469,16 +3497,23 @@ kubectl_validate_saved_control_layout() {
         && "$control_root" == "$test_root/$KUBECTL_SWEEP_RESERVED_ROOT" ]]
 }
 
+# The selector as nodeAffinity nodeSelectorTerms (one term per '|' part, one
+# In expression per label), so a union places Pods on any part's nodes. Keys
+# and values are double-quoted: a value such as 123, on or null stays a string.
 kubectl_render_node_selector() {
     local selector="$1"
     kubectl_validate_node_selector "$selector" || return 1
-    local -a pairs=()
-    local pair key value
-    IFS=, read -ra pairs <<< "$selector"
-    for pair in "${pairs[@]}"; do
-        key="${pair%%=*}"
-        value="${pair#*=}"
-        printf '        "%s": "%s"\n' "$key" "$value"
+    local -a parts=() pairs=()
+    local part pair
+    IFS='|' read -ra parts <<< "$selector"
+    for part in "${parts[@]}"; do
+        printf '              - matchExpressions:\n'
+        IFS=, read -ra pairs <<< "$part"
+        for pair in "${pairs[@]}"; do
+            printf '                  - key: "%s"\n' "${pair%%=*}"
+            printf '                    operator: In\n'
+            printf '                    values: ["%s"]\n' "${pair#*=}"
+        done
     done
 }
 
@@ -3506,16 +3541,23 @@ kubectl_render_test_root_arguments() {
 _kubectl_validate_multiline_placeholder() {
     local token="$1" value="$2" line
     case "$token" in
-        NODE_SELECTOR_BLOCK)
-            local selector_key selector_value
+        NODE_SELECTOR_TERMS)
+            # Accept only kubectl_render_node_selector's output for a valid
+            # selector: rebuild the selector from the lines and re-render it.
+            local selector="" separator="" expected_terms
             while IFS= read -r line; do
-                [[ "$line" =~ ^[[:space:]]{8}\"([A-Za-z0-9./_-]+)\":[[:space:]]\"([A-Za-z0-9._-]*)\"$ ]] \
-                    || return 1
-                selector_key="${BASH_REMATCH[1]}"
-                selector_value="${BASH_REMATCH[2]}"
-                kubectl_validate_label_key "$selector_key" \
-                    && kubectl_validate_label_value "$selector_value" || return 1
+                if [[ "$line" == '              - matchExpressions:' ]]; then
+                    selector+="|" separator=""
+                elif [[ "$line" =~ ^[[:space:]]{18}-[[:space:]]key:[[:space:]]\"([A-Za-z0-9./_-]+)\"$ ]]; then
+                    selector+="$separator${BASH_REMATCH[1]}=" separator=","
+                elif [[ "$line" =~ ^[[:space:]]{20}values:[[:space:]]\[\"([A-Za-z0-9._-]*)\"\]$ ]]; then
+                    selector+="${BASH_REMATCH[1]}"
+                elif [[ "$line" != '                    operator: In' ]]; then
+                    return 1
+                fi
             done <<< "$value"
+            expected_terms=$(kubectl_render_node_selector "${selector#|}" 2>/dev/null) \
+                && [[ "$value" == "$expected_terms" ]]
             ;;
         NODE_AFFINITY_VALUES)
             while IFS= read -r line; do
@@ -3713,7 +3755,7 @@ kubectl_render_attempt_template() {
         token="${assignment%%=*}"
         value="${assignment#*=}"
         case "$token" in
-            NODE_SELECTOR_BLOCK|NODE_AFFINITY_VALUES|TEST_ROOT_ARGUMENTS)
+            NODE_SELECTOR_TERMS|NODE_AFFINITY_VALUES|TEST_ROOT_ARGUMENTS)
                 _kubectl_validate_multiline_placeholder "$token" "$value" || return 1
                 [[ "$rendered" == *"@@$token@@"* ]] || return 1
                 rendered="${rendered//@@$token@@/$value}"
@@ -3754,7 +3796,7 @@ kubectl_validate_runtime_configuration() {
     if [[ -n "${KUBECTL_NODE_SELECTOR:-}" ]] \
             && ! kubectl_validate_node_selector "$KUBECTL_NODE_SELECTOR"; then
         printf '%s\n' \
-            'Error: KUBECTL_NODE_SELECTOR must contain comma-separated key=value labels' >&2
+            'Error: KUBECTL_NODE_SELECTOR must contain comma-separated key=value labels, optionally in |-separated parts' >&2
         rc=1
     fi
     if [[ -n "${KUBECTL_ELBENCHO_IMAGE:-}" ]] \
@@ -3848,7 +3890,7 @@ kubectl_render_sequencer_job() {
         "IMAGE=$(kubectl_sequencer_image)" "IMAGE_PULL_POLICY=$KUBECTL_IMAGE_PULL_POLICY" \
         "RUN_AS_USER=$KUBECTL_RUN_AS_USER" "RUN_AS_GROUP=$KUBECTL_RUN_AS_GROUP" \
         "POLL_SECONDS=${KUBECTL_SEQUENCER_POLL_SECONDS:-$KUBECTL_SEQUENCER_POLL_SECONDS_DEFAULT}" \
-        "NODE_SELECTOR_BLOCK=$selector_block" "SEQUENCER_SCRIPT=$script" \
+        "NODE_SELECTOR_TERMS=$selector_block" "SEQUENCER_SCRIPT=$script" \
         "SEQUENCER_ARGUMENTS=$arguments"
 }
 
@@ -4399,7 +4441,7 @@ _kubectl_run_sequencer_probe() {
             "IMAGE_PULL_POLICY=$KUBECTL_IMAGE_PULL_POLICY" \
             "RUN_AS_USER=$KUBECTL_RUN_AS_USER" "RUN_AS_GROUP=$KUBECTL_RUN_AS_GROUP" \
             "ACTIVE_DEADLINE_SECONDS=$((timeout + 60))" \
-            "NODE_SELECTOR_BLOCK=$selector_block" "SEQUENCER_SCRIPT=$script" \
+            "NODE_SELECTOR_TERMS=$selector_block" "SEQUENCER_SCRIPT=$script" \
             "SEQUENCER_ARGUMENTS=$arguments") \
             && _kubectl_create_probe_object Job "$job_name" "$namespace" "$manifest" \
             || rc=1
@@ -4546,7 +4588,7 @@ _kubectl_run_sequencer_image_check() {
         "IMAGE_PULL_POLICY=$KUBECTL_IMAGE_PULL_POLICY" \
         "RUN_AS_USER=$KUBECTL_RUN_AS_USER" "RUN_AS_GROUP=$KUBECTL_RUN_AS_GROUP" \
         "ACTIVE_DEADLINE_SECONDS=$((timeout + 60))" \
-        "NODE_SELECTOR_BLOCK=$selector_block") || return 1
+        "NODE_SELECTOR_TERMS=$selector_block") || return 1
     _KUBECTL_PROBE_OBJECTS=()
     _KUBECTL_PROBE_UIDS=()
     _kubectl_exit_on_signal _kubectl_cleanup_sequencer_probe
@@ -4625,53 +4667,67 @@ _kubectl_wait_sequencer_image() {
     return 1
 }
 
+# Write OUTPUT_PATH as NAME<TAB>UID<TAB>ARCH rows of the Ready nodes matching
+# any '|' part of SELECTOR, sorted and unique by name. A union selector also
+# gets OUTPUT_PATH.parts: PART<TAB>NAME per part a node matched, in part order.
 kubectl_discover_candidate_nodes() {
     local selector="$1" output_path="$2"
     kubectl_validate_node_selector "$selector" || return 1
-    [[ -n "$output_path" && ! -e "$output_path" ]] || return 1
+    [[ -n "$output_path" && ! -e "$output_path" && ! -e "$output_path.parts" ]] || return 1
     local jsonpath
     jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.uid}{"\t"}{.metadata.labels.kubernetes\.io/arch}{"\t"}{range .status.conditions[?(@.type=="Ready")]}{.status}{end}{"\n"}{end}'
-    local rows
-    rows=$(kubectl_run_observational get nodes -l "$selector" -o "jsonpath=$jsonpath") \
-        || return 1
+    local -a parts=()
+    IFS='|' read -ra parts <<< "$selector"
     local tmp="$output_path.tmp.${BASHPID:-$$}.$RANDOM"
-    local name uid arch ready common_arch="" count=0
-    while IFS=$'\t' read -r name uid arch ready; do
-        [[ -n "$name" ]] || continue
-        kubectl_validate_object_name "$name" \
-            && kubectl_validate_uid "$uid" \
-            && [[ "$arch" =~ ^(amd64|arm64)$ && "$ready" == True ]] || {
-                rm -f -- "$tmp"
-                echo "Error: selected Kubernetes node is not Ready with a supported architecture" >&2
+    local -A evidence=() in_part=()
+    local part rows name uid arch ready common_arch="" parts_rows=""
+    for part in "${parts[@]}"; do
+        rows=$(kubectl_run_observational get nodes -l "$part" -o "jsonpath=$jsonpath") \
+            || return 1
+        in_part=()
+        while IFS=$'\t' read -r name uid arch ready; do
+            [[ -n "$name" ]] || continue
+            kubectl_validate_object_name "$name" \
+                && kubectl_validate_uid "$uid" \
+                && [[ "$arch" =~ ^(amd64|arm64)$ && "$ready" == True ]] || {
+                    echo "Error: selected Kubernetes node is not Ready with a supported architecture" >&2
+                    return 1
+                }
+            if [[ -v in_part["$name"] ]] \
+                    || [[ -v evidence["$name"] && "${evidence[$name]}" != "$uid"$'\t'"$arch" ]]; then
+                echo "Error: Kubernetes selector returned duplicate node evidence" >&2
                 return 1
-            }
-        if [[ -z "$common_arch" ]]; then
-            common_arch="$arch"
-        elif [[ "$common_arch" != "$arch" ]]; then
-            rm -f -- "$tmp"
-            echo "Error: Kubernetes worker selector matched mixed architectures" >&2
-            return 1
-        fi
-        printf '%s\t%s\t%s\n' "$name" "$uid" "$arch" >> "$tmp" || return 1
-        count=$((count + 1))
-    done <<< "$rows"
-    [[ "$count" -gt 0 ]] || {
-        rm -f -- "$tmp"
+            fi
+            if [[ -z "$common_arch" ]]; then
+                common_arch="$arch"
+            elif [[ "$common_arch" != "$arch" ]]; then
+                echo "Error: Kubernetes worker selector matched mixed architectures" >&2
+                return 1
+            fi
+            in_part["$name"]=1
+            evidence["$name"]="$uid"$'\t'"$arch"
+            parts_rows+="$part"$'\t'"$name"$'\n'
+        done <<< "$rows"
+    done
+    [[ ${#evidence[@]} -gt 0 ]] || {
         echo "Error: Kubernetes selector matched no Ready nodes" >&2
         return 1
     }
-    LC_ALL=C sort -u -o "$tmp" "$tmp"
-    [[ $(wc -l < "$tmp") -eq "$count" ]] || {
+    for name in "${!evidence[@]}"; do
+        printf '%s\t%s\n' "$name" "${evidence[$name]}"
+    done | LC_ALL=C sort > "$tmp" || {
         rm -f -- "$tmp"
-        echo "Error: Kubernetes selector returned duplicate node evidence" >&2
         return 1
     }
+    if (( ${#parts[@]} > 1 )); then
+        printf '%s' "$parts_rows" > "$output_path.parts" || return 1
+    fi
     mv -n "$tmp" "$output_path" 2>/dev/null || {
-        rm -f -- "$tmp"
+        rm -f -- "$tmp" "$output_path.parts"
         return 1
     }
     [[ ! -e "$tmp" ]] || {
-        rm -f -- "$tmp"
+        rm -f -- "$tmp" "$output_path.parts"
         return 1
     }
 }
@@ -6370,11 +6426,10 @@ kubectl_create_worker_daemonset() {
     mapfile -t nodes < <(cut -f1 "$nodes_path")
     [[ ${#nodes[@]} -gt 0 ]] || return 1
     local target="${KUBECTL_ACTIVE_SEGMENT:-0}" key
-    local selector_block affinity_block name template manifest uid
+    local affinity_block name template manifest uid
     local -a claim_volumes=()
     # The workers mount every claim of their segment.
     _kubectl_segment_claim_volume_arguments claim_volumes workload || return 1
-    selector_block=$(kubectl_render_node_selector "$KUBECTL_NODE_SELECTOR") || return 1
     affinity_block=$(kubectl_render_node_affinity_values "${nodes[@]}") || return 1
     name=$(kubectl_segment_resource_name "$attempt_id" "$target" workers) \
         && key=$(kubectl_segment_resource_key "$target" workers) || return 1
@@ -6384,8 +6439,8 @@ kubectl_create_worker_daemonset() {
         "OWNERSHIP_NONCE=$nonce" "IMAGE=$KUBECTL_ELBENCHO_IMAGE" \
         "IMAGE_PULL_POLICY=$KUBECTL_IMAGE_PULL_POLICY" \
         "RUN_AS_USER=$KUBECTL_RUN_AS_USER" "RUN_AS_GROUP=$KUBECTL_RUN_AS_GROUP" \
-        "${claim_volumes[@]}" "NODE_SELECTOR_BLOCK=$selector_block" \
-        "NODE_AFFINITY_VALUES=$affinity_block" "SEGMENT_INDEX=$target") || return 1
+        "${claim_volumes[@]}" "NODE_AFFINITY_VALUES=$affinity_block" \
+        "SEGMENT_INDEX=$target") || return 1
     kubectl_create_owned_object uid DaemonSet "$name" "$namespace" "$nonce" \
         "$attempt_id" "$manifest" "$kubernetes_dir" "$lock_fd" "$key" || return 1
     kubectl_attempt_journal_resource "$kubernetes_dir" "$lock_fd" "$attempt_id" \

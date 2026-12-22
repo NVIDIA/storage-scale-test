@@ -20,7 +20,9 @@ limitations under the License.
 `bin/integration-test.py` provisions the lightweight, three-node kind fixture
 used to exercise Kubernetes, SSH, and Slurm storage substrates on one Linux
 server. The control-plane node is also the Slinky login node and negative
-control for the storage-worker label. The two worker nodes run storage clients.
+control for the storage-worker label. The two worker nodes run storage clients;
+both carry `storage-scale-test/target=true`, and the first also
+`storage-scale-test/pool=a`, the second `storage-scale-test/pool=b`.
 
 Prerequisites: Ubuntu 24.04 on x86-64 or ARM64, at least two CPUs, 8 GiB total
 and 6 GiB available RAM, 20 GiB free on the selected backend's filesystem,
@@ -211,6 +213,17 @@ roots as `storage-test-rwx:<root>` (the claim, then the path inside it) with
 set to the preloaded sequencer image's fixture-private digest alias (so
 `validate_env.sh`'s default image check passes under the `Never` pull policy);
 no scenario sets `KUBECTL_PVC`, `KUBECTL_PV`, or `KUBECTL_STORAGE_TARGETS`.
+
+`KUBECTL_NODE_SELECTOR` is `storage-scale-test/target=true`, except in two
+scenarios that cover `|` unions on Kubernetes. `baseline` uses overlapping parts,
+`storage-scale-test/target=true|storage-scale-test/pool=a`: the attempt's
+`nodes.tsv` must list each worker once while `nodes.tsv.parts` records the first
+worker under both parts, and the two-node cell's workers must be on both
+workers. `kubectl-multi-target` uses disjoint parts,
+`storage-scale-test/pool=a|storage-scale-test/pool=b`, so each part must
+contribute one worker before the two-node cells can run; it also requires every
+cell's workers on distinct selected nodes and the sequencer Pod on a selected
+node.
 
 The `kubectl-multi-target` case writes two target files, `a.env`
 (`<namespace-1>/storage-test-rwx:<root>`) and `b.env`

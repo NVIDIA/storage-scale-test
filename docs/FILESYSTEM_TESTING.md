@@ -415,7 +415,8 @@ about how the batch connects and allocates is frozen for the whole batch, and
 `--append` names mismatched fields: substrate, executable identity,
 architecture, ordering, host pool, and connection/allocation settings (on
 Kubernetes, `KUBECTL_NAMESPACE`, `KUBECTL_NODE_SELECTOR`, the images, pull
-policy, and UID/GID). The claims and namespaces in each target's keys may
+policy, and UID/GID; changing a selector to a `|` union is drift too). The
+claims and namespaces in each target's keys may
 still differ. Start and resume use saved settings, not the current
 `env.sh`; Kubernetes credentials remain the current client's. The durable
 control directory is chosen from the group test roots (on Kubernetes, the
@@ -1005,7 +1006,11 @@ TEST_DIRS=(["vendor-b/data:scale-test"]=1)       # claim data in vendor-b
 - The selector matches enough Ready, schedulable nodes of the intended
   architecture for your largest node count. Inspect labels with
   `kubectl get nodes --show-labels`; comma-separated equality labels are ANDed,
-  for example `storage-scale-test/worker=true,storage-tier=lustre`.
+  for example `storage-scale-test/worker=true,storage-tier=lustre`, and
+  `|`-separated parts are unioned, for example `nodeGroup=cpu|nodeGroup=gpu`
+  (`validate_env.sh` warns about a part that matches no Ready node, and
+  `--verbose` prints every part's count). The tool adds no
+  tolerations: worker Pods on a tainted selected node stay Pending.
 - Every selected node can mount every claim. Each `TEST_DIRS` path already
   exists and is writable by the configured positive UID/GID; `2000:2000` is an
   example, not a required identity. The claim's root need not be writable.

@@ -47,8 +47,11 @@ spec:
       automountServiceAccountToken: false
       restartPolicy: Never
       terminationGracePeriodSeconds: 1
-      nodeSelector:
-@@NODE_SELECTOR_BLOCK@@
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+@@NODE_SELECTOR_TERMS@@
       securityContext:
         runAsNonRoot: true
         runAsUser: @@RUN_AS_USER@@

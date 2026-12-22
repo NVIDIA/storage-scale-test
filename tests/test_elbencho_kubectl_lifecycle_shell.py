@@ -380,14 +380,13 @@ def test_local_path_validator_checks_suffix_after_missing_component(
 def test_attempt_templates_are_yaml_and_restrict_security_surface() -> None:
     """The checked-in resources have no API token, host networking, or Service."""
     result = _bash("""
-        selector=$(kubectl_render_node_selector 'storage-test=true,role=client')
         nodes=$(kubectl_render_node_affinity_values node-a node-b)
         _kubectl_claim_volume_arguments claims workload lustre-a lustre-b
         kubectl_render_attempt_template storage-tests/fs/kubectl/templates/worker-daemonset.yaml.tmpl \\
           NAMESPACE=test-ns RESOURCE_NAME=sst-elb-1234abcd-workers ATTEMPT_ID=1234abcd \\
           OWNERSHIP_NONCE=0123456789abcdef0123456789abcdef IMAGE=breuner/elbencho:v3.2-1 \\
           IMAGE_PULL_POLICY=Never RUN_AS_USER=2000 RUN_AS_GROUP=2000 "${claims[@]}" \\
-          "NODE_SELECTOR_BLOCK=$selector" "NODE_AFFINITY_VALUES=$nodes" SEGMENT_INDEX=0
+          "NODE_AFFINITY_VALUES=$nodes" SEGMENT_INDEX=0
         """)
     assert result.returncode == 0, result.stderr
     daemonset = yaml.safe_load(result.stdout)
@@ -409,7 +408,8 @@ def test_attempt_templates_are_yaml_and_restrict_security_surface() -> None:
     ]
     assert pod_spec["automountServiceAccountToken"] is False
     assert "hostNetwork" not in pod_spec
-    assert pod_spec["nodeSelector"] == {"storage-test": "true", "role": "client"}
+    # The hostname affinity alone places workers on the discovered nodes.
+    assert "nodeSelector" not in pod_spec
     assert pod_spec["affinity"]["nodeAffinity"][
         "requiredDuringSchedulingIgnoredDuringExecution"
     ]
@@ -996,6 +996,87 @@ def test_fake_kubectl_discovers_only_ready_nonterminating_workers(
         grep -F $'node-b\\tuid-b\\tpod-new\\tpoduid-new\\t10.0.0.3' {str(output)!r}
         """)
     assert result.returncode == 0, result.stderr
+
+
+def _discover_nodes(tmp_path: Path, selector: str, **rows: str):
+    """Run node discovery with a fake API that answers `-l PART` from ROWS."""
+    cases = "".join(
+        f"            {part!r}) printf {value!r} ;;\n" for part, value in rows.items()
+    )
+    return _bash(f"""
+        kubectl_run_bounded() {{
+          local part="${{@: -3:1}}"
+          printf '%s\\n' "$part" >> {str(tmp_path / "calls")!r}
+          case "$part" in
+{cases}            *) : ;;
+          esac
+        }}
+        kubectl_discover_candidate_nodes {selector!r} {str(tmp_path / "nodes.tsv")!r}
+        """)
+
+
+def test_union_selector_discovers_merges_and_records_each_part(
+    tmp_path: Path,
+) -> None:
+    """One query per part; nodes are merged, deduplicated and sorted by name."""
+    result = _discover_nodes(
+        tmp_path,
+        "role=a|role=b|role=c",
+        **{
+            "role=a": "node-b\tuid-b\tamd64\tTrue\nnode-a\tuid-a\tamd64\tTrue\n",
+            "role=b": "node-a\tuid-a\tamd64\tTrue\nnode-c\tuid-c\tamd64\tTrue\n",
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "calls").read_text(encoding="utf-8").split() == [
+        "role=a",
+        "role=b",
+        "role=c",
+    ]
+    assert (tmp_path / "nodes.tsv").read_text(encoding="utf-8") == (
+        "node-a\tuid-a\tamd64\nnode-b\tuid-b\tamd64\nnode-c\tuid-c\tamd64\n"
+    )
+    assert (tmp_path / "nodes.tsv.parts").read_text(encoding="utf-8") == (
+        "role=a\tnode-b\nrole=a\tnode-a\nrole=b\tnode-a\nrole=b\tnode-c\n"
+    )
+    single = tmp_path / "single"
+    single.mkdir()
+    rows = {"role=a": "node-a\tuid-a\tamd64\tTrue\n"}
+    assert _discover_nodes(single, "role=a", **rows).returncode == 0
+    assert (single / "nodes.tsv").exists()
+    assert not (single / "nodes.tsv.parts").exists()
+
+
+@pytest.mark.parametrize(
+    ("rows", "message"),
+    (
+        (
+            {
+                "a=1": "node-a\tuid-a\tamd64\tTrue\n",
+                "b=1": "node-b\tuid-b\tarm64\tTrue\n",
+            },
+            "matched mixed architectures",
+        ),
+        ({}, "matched no Ready nodes"),
+        ({"b=1": "node-b\tuid-b\tamd64\tFalse\n"}, "is not Ready"),
+        (
+            {
+                "a=1": "node-a\tuid-a\tamd64\tTrue\n",
+                "b=1": "node-a\tuid-x\tamd64\tTrue\n",
+            },
+            "duplicate node evidence",
+        ),
+    ),
+)
+def test_union_selector_discovery_refusals(
+    tmp_path: Path, rows: dict[str, str], message: str
+) -> None:
+    """The refusals apply to the merged set; nothing is written on refusal."""
+    result = _discover_nodes(tmp_path, "a=1|b=1", **rows)
+    assert result.returncode != 0
+    assert message in result.stderr
+    assert not (tmp_path / "nodes.tsv").exists()
+    assert not (tmp_path / "nodes.tsv.parts").exists()
 
 
 def _v1_identity(root: Path, schema: str) -> str:

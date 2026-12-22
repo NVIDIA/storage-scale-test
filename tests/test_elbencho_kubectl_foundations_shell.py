@@ -215,6 +215,9 @@ def test_read_from_cannot_scan_the_control_test_root():
         "storage-test=true,role=client",
         "example.com/target=worker-1",
         "role=",
+        "a=b|c=d",
+        "a=b,c=d|e=f",
+        "role=a|role=b",
     ),
 )
 def test_equality_node_selectors_are_accepted(selector):
@@ -232,11 +235,32 @@ def test_equality_node_selectors_are_accepted(selector):
         "role=a=b",
         "UPPER.example/key=value",
         "example.com/a/b=value",
+        "|a=b",
+        "a=b|",
+        "a=b||c=d",
+        "a=b| c=d",
+        "a=b,a=c|d=e",
+        "a=b|a=b",
     ),
 )
 def test_non_equality_or_ambiguous_selectors_are_rejected(selector):
+    """[S-01] Each '|' part is validated; empty, padded or repeated parts fail."""
     result = _run_bash(f"kubectl_validate_node_selector {selector!r}")
     assert result.returncode != 0
+
+
+@pytest.mark.parametrize("selector", ("a=b|\\nc=d", "a=b\\n|c=d"))
+def test_multiline_selectors_fail_before_discovery_or_rendering(tmp_path, selector):
+    """[S-01] read stops at a newline, so a newline anywhere is refused."""
+    result = _run_bash(f"""
+        kubectl_run_observational() {{ echo QUERIED; }}
+        kubectl_discover_candidate_nodes $'{selector}' {str(tmp_path / "nodes.tsv")!r} \\
+            && echo DISCOVERED
+        kubectl_render_node_selector $'{selector}' && echo RENDERED
+    """)
+    assert result.stdout == ""
+    assert result.stderr.count("must be a single line") == 2
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_attempt_identity_and_stable_output_contracts():
@@ -1311,7 +1335,6 @@ def test_workload_templates_mount_every_claim(template):
         "worker-daemonset": (
             "IMAGE=breuner/elbencho:v3.2-1 IMAGE_PULL_POLICY=Never "
             "RUN_AS_USER=2000 RUN_AS_GROUP=2000 SEGMENT_INDEX=1 "
-            '"NODE_SELECTOR_BLOCK=$(kubectl_render_node_selector a=b)" '
             '"NODE_AFFINITY_VALUES=$(kubectl_render_node_affinity_values node-a)"'
         ),
         "validation-job": (
@@ -1505,7 +1528,6 @@ def test_ambiguous_names_render_as_yaml_strings_in_workloads():
             $common SEGMENT_INDEX=0 RESOURCE_NAME=sst-elb-1234abcd-workers \\
             IMAGE=breuner/elbencho:v3.2-1 IMAGE_PULL_POLICY=Never \\
             RUN_AS_USER=2000 RUN_AS_GROUP=2000 "${{volumes[@]}}" \\
-            "NODE_SELECTOR_BLOCK=$(kubectl_render_node_selector on=yes,null=123)" \\
             "NODE_AFFINITY_VALUES=$(kubectl_render_node_affinity_values 123 on)"
         printf '\\n---\\n'
         kubectl_render_attempt_template {_TEMPLATES}/validation-job.yaml.tmpl \\
@@ -1534,7 +1556,7 @@ def test_ambiguous_names_render_as_yaml_strings_in_workloads():
         for claim, expected in zip(claims, _AMBIGUOUS_CLAIMS, strict=True):
             _assert_strings(claim, expected)
     pod = daemonset["spec"]["template"]["spec"]
-    assert pod["nodeSelector"] == {"on": "yes", "null": "123"}
+    assert "nodeSelector" not in pod
     values = pod["affinity"]["nodeAffinity"][
         "requiredDuringSchedulingIgnoredDuringExecution"
     ]["nodeSelectorTerms"][0]["matchExpressions"][0]["values"]
@@ -1568,6 +1590,29 @@ def test_claim_volume_placeholders_accept_only_rendered_blocks(value, accepted):
         _CLAIM_TEMPLATE.format(token=token)
         + f'value="{value}"\n'
         + f'kubectl_render_attempt_template "$template" "{token}=$value"'
+    )
+    assert (result.returncode == 0) is accepted, result.stderr
+    assert bool(result.stdout) is accepted
+
+
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    (
+        ("$(kubectl_render_node_selector a=b)", True),
+        ("$(kubectl_render_node_selector 'a=1,b=|c=on')", True),
+        ("$(kubectl_render_node_selector a=b | sed s/In/NotIn/)", False),
+        ("$(kubectl_render_node_selector a=b)\n      nodeName: x", False),
+        ("$(kubectl_render_node_selector a=b | sed 3d)", False),
+        ("$(kubectl_render_node_selector 'a=b|c=d' | sed 1d)", False),
+        ("", False),
+    ),
+)
+def test_node_selector_terms_placeholder_accepts_only_rendered_terms(value, accepted):
+    """[S-01] Only nodeSelectorTerms the renderer prints can enter a manifest."""
+    result = _run_bash(
+        _CLAIM_TEMPLATE.format(token="NODE_SELECTOR_TERMS")
+        + f'value="{value}"\n'
+        + 'kubectl_render_attempt_template "$template" "NODE_SELECTOR_TERMS=$value"'
     )
     assert (result.returncode == 0) is accepted, result.stderr
     assert bool(result.stdout) is accepted
@@ -1620,6 +1665,31 @@ _SEQUENCER_ENVIRONMENT = f"""
 """
 
 
+def _node_selector_terms(pod):
+    return [
+        term["matchExpressions"]
+        for term in pod["affinity"]["nodeAffinity"][
+            "requiredDuringSchedulingIgnoredDuringExecution"
+        ]["nodeSelectorTerms"]
+    ]
+
+
+def test_sequencer_job_places_on_any_selector_part_with_string_values():
+    """One term per '|' part; YAML-ambiguous label values stay strings."""
+    job = _render(_SEQUENCER_ENVIRONMENT + f"""
+        KUBECTL_NODE_SELECTOR='on=yes,null=123|role='
+        kubectl_render_sequencer_job 1234abcd {_NONCE} ns-a \
+            ns-a sst-elb-1234abcd-sweep uid-0 ns-b sst-elb-1234abcd-s1-sweep uid-1
+    """)
+    assert _node_selector_terms(job["spec"]["template"]["spec"]) == [
+        [
+            {"key": "on", "operator": "In", "values": ["yes"]},
+            {"key": "null", "operator": "In", "values": ["123"]},
+        ],
+        [{"key": "role", "operator": "In", "values": [""]}],
+    ]
+
+
 def test_sequencer_job_embeds_the_checked_in_script_and_job_triples():
     """Only the sequencer Pod mounts a token, and it runs the reviewed script."""
     job = _render(_SEQUENCER_ENVIRONMENT + f"""
@@ -1631,7 +1701,10 @@ def test_sequencer_job_embeds_the_checked_in_script_and_job_triples():
     pod = job["spec"]["template"]["spec"]
     assert pod["serviceAccountName"] == "sst-elb-1234abcd-sequencer"
     assert pod["automountServiceAccountToken"] is True
-    assert pod["nodeSelector"] == {"storage-test": "true"}
+    assert "nodeSelector" not in pod
+    assert _node_selector_terms(pod) == [
+        [{"key": "storage-test", "operator": "In", "values": ["true"]}]
+    ]
     assert pod["securityContext"]["runAsNonRoot"] is True
     assert pod["securityContext"]["runAsGroup"] == 3000
     assert pod["securityContext"]["seccompProfile"] == {"type": "RuntimeDefault"}
