@@ -232,7 +232,8 @@ collect before resume.
 - Static `WARP_PREFIXES` need the NVIDIA fork
   (`https://github.com/NVIDIA/warp-minio`).
 - Network testing is beta; Elbencho netbench has no native timeout, so
-  external execution limits are the operator's concern.
+  external execution limits are the operator's concern. elbencho 3.4 pairs
+  only same-subnet nodes and uses OS-chosen data ports.
 - Raw and live histograms sum repeated buckets so no observation is lost.
 - Netbench writes `--jsonfile` (no `.csv`); 3.4 renamed `--respsize` to
   `--recvsize` (env var still `NETBENCH_RESPSIZE`). Older directories read

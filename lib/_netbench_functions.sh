@@ -519,7 +519,8 @@ run_netbench_half_half() {
             --resfile "$resfile_ab"
             --jsonfile "$jsonfile_ab"
         )
-        run_a_netbench "${netbench_args_ab[@]}"
+        local rc_ab=0 rc_ba=0
+        run_a_netbench "${netbench_args_ab[@]}" || rc_ab=$?
 
         # Direction 2: B → A
         echo "=== Direction 2: Group B → Group A ==="
@@ -540,7 +541,17 @@ run_netbench_half_half() {
             --resfile "$resfile_ba"
             --jsonfile "$jsonfile_ba"
         )
-        run_a_netbench "${netbench_args_ba[@]}"
+        run_a_netbench "${netbench_args_ba[@]}" || rc_ba=$?
+
+        if [[ $rc_ab -ne 0 ]]; then
+            echo "Error: A→B failed with exit code $rc_ab" >&2
+        fi
+        if [[ $rc_ba -ne 0 ]]; then
+            echo "Error: B→A failed with exit code $rc_ba" >&2
+        fi
+        if [[ $rc_ab -ne 0 || $rc_ba -ne 0 ]]; then
+            return 1
+        fi
 
         echo "Unidirectional netbench complete (both directions)."
         echo

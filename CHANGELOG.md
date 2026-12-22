@@ -30,6 +30,10 @@ section below.
   it. Fetching or building a tarball replaces older downloads; if that
   download fails, the tarball can still include an old binary whose version
   the build host cannot verify (it warns).
+- Netbench (beta) nodes must share an IP subnet, and firewalls must allow
+  peer TCP on OS-chosen ports, not `NETBENCH_PORT` plus 1000: elbencho 3.4
+  changed both. See
+  [Network requirements](docs/NETWORK_TESTING.md#network-requirements).
 - Filesystem reports drop `--markdown`; open `report.html` instead. Netbench
   and Warp keep `--markdown`.
 - Several input directories need an `--output-dir` that is not one of them.
@@ -69,7 +73,8 @@ See [Upgrading from v2.1.0](docs/FILESYSTEM_TESTING.md#upgrading-from-v210).
 
 ### Fixed
 
-- Netbench (beta) works with elbencho 3.4.
+- Netbench (beta) works with elbencho 3.4, and exits nonzero when any run
+  fails (it exited 0).
 - Live steady-window latency leaves out the sample at the window's start,
   as throughput does, so a warm-up spike no longer sets its maximum.
 - A Slurm site message on `sbatch`'s stderr no longer corrupts the job ID,

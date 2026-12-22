@@ -536,6 +536,14 @@ _slurm_job_poll_interval() {
     printf '%s\n' "$seconds"
 }
 
+# Print the sacct state of a job's main allocation, or nothing if it has no row.
+# Child step rows are ignored.
+slurm_job_main_state() {
+    local job_id=$1 job_rows
+    job_rows=$(sacct -j "$job_id" --format=JobIDRaw,State --noheader --parsable2)
+    awk -F'|' -v job_id="$job_id" '$1 == job_id { print $2; exit }' <<<"$job_rows"
+}
+
 # Tail an array of logfile names, robustly, until a slurm JOBID has
 # transitioned into a terminal state.  Return 0 on COMPLETED or 1 otherwise.
 # The final sacct information is printed after the terminal state has been
@@ -559,12 +567,8 @@ tail_until_complete() {
     local TAIL_PID=$!
 
     while true; do
-        local job_rows
         local main_state
-        job_rows=$(sacct -j "$JOBID" --format=JobIDRaw,State --noheader --parsable2)
-        main_state=$(
-            awk -F'|' -v job_id="$JOBID" '$1 == job_id { print $2; exit }' <<<"$job_rows"
-        )
+        main_state=$(slurm_job_main_state "$JOBID")
 
         case "$main_state" in
             COMPLETED*)
