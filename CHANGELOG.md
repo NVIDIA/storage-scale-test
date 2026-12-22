@@ -21,7 +21,7 @@ Notable changes in each release. Versions follow [Semantic Versioning](https://s
 see [docs/VERSIONING.md](docs/VERSIONING.md). Each release's notes are its
 section below.
 
-## Unreleased
+## [3.0.0] - 2026-12-22
 
 ### Breaking
 
@@ -50,7 +50,6 @@ See [Upgrading from v2.1.0](docs/FILESYSTEM_TESTING.md#upgrading-from-v210).
   resumed by an older version, which rejects the selector at render time
   before creating anything. Worker Pods get no tolerations, so a tainted
   selected node leaves them Pending.
-
 - Every filesystem report writes `report.html`: one file with charts, sortable
   tables, per-run live detail, and comparisons of sections that differ in one
   setting. Charts load Chart.js from a pinned CDN URL; tables work offline.
@@ -62,17 +61,16 @@ See [Upgrading from v2.1.0](docs/FILESYSTEM_TESTING.md#upgrading-from-v210).
   several result directories (IO, metadata, or both) and reports them
   together in `--output-dir`. `extract-elbencho.py` and
   `extract-mdtest-elbencho.py` are now its internal engines.
-- `results.json` schema 1.1 adds what the text reports read: every live
-  domain, producer versions, mdtest commands, and settings text.
 - Reports show elbencho 3.4 detail: each client's IOPS and IO latency, the
   slowest single IO, and each service's final latency and completion time.
-  `report.html` charts them. Older results report as before.
+  `report.html` charts them. Results from older elbencho still report.
 
 ### Changed
 
 - elbencho results are saved as `.json` instead of `.csv`; `.csv` results
   still report.
-- `results.json` schema 2.0 adds the per-client and per-service data above.
+- `results.json` schema 2.0 adds the per-client and per-service data above,
+  every live domain, producer versions, mdtest commands, and settings text.
   For elbencho 3.4 runs, live `latency.max_us` is the slowest single IO, not
   the slowest interval average. `--from-json` reads schema 1.x and 2.x.
 - Filesystem reports always write `results.json`, `report.html`,
