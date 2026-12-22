@@ -53,7 +53,7 @@ See [Upgrading from v2.1.0](docs/FILESYSTEM_TESTING.md#upgrading-from-v210).
   domain, producer versions, mdtest commands, and settings text.
 - Reports show elbencho 3.4 detail: each client's IOPS and IO latency, the
   slowest single IO, and each service's final latency and completion time.
-  Older results report as before.
+  `report.html` charts them. Older results report as before.
 
 ### Changed
 

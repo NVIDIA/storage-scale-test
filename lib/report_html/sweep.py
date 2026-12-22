@@ -13,7 +13,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""IO sections: one per group and shape (block sizes, access, IO mode).
+"""IO sections: one per group, shape (block sizes, access, IO mode) and
+phase; a shape with write and read results gets a write section, then a
+read section, so no chart mixes the two.
 
 Sweep charts put the swept dimension on x (nodes, then threads, then IO
 depth) with one series per combination of the other varying dimensions and
@@ -82,7 +84,13 @@ from lib.report_html.common import (
     sweep_axes,
     sweep_axis,
 )
-from lib.report_html.live import build_run, domain_label, domain_order, live_domains
+from lib.report_html.live import (
+    build_run,
+    domain_label,
+    domain_order,
+    in_section,
+    live_domains,
+)
 from lib.report_html.model import (
     Column,
     Figure,
@@ -114,14 +122,14 @@ def _phase_seconds(phase: dict) -> float | None:
     return elapsed / MS_PER_S if elapsed else None
 
 
-def _long_phases(executions: list[dict]) -> str:
-    """``30 min per phase`` when every write and read phase ran at least
+def _long_phases(executions: list[dict], phases: Sequence[str]) -> str:
+    """``30 min per phase`` when every one of ``phases`` ran at least
     ``LONG_PHASE_S``, else empty."""
     seconds = [
         _phase_seconds(phase)
         for execution in executions
         for phase in results_of(execution).get("phases") or []
-        if phase.get("phase") in IO_PHASES
+        if phase.get("phase") in phases
     ]
     if not seconds or None in seconds or min(seconds) < LONG_PHASE_S:
         return ""
@@ -230,9 +238,26 @@ class IoShape:
         """``DirectIO`` or ``Buffered``."""
         return "DirectIO" if self.direct_io else "Buffered"
 
-    def title(self) -> str:
-        """Display title, e.g. ``1 MiB seq · DirectIO``."""
-        return f"{self.sizes_title()} · {self.mode_title()}"
+    def title(self, phase: str | None = None) -> str:
+        """Display title, e.g. ``1 MiB seq · DirectIO``, or with ``phase``
+        ``1 MiB seq write · DirectIO``."""
+        if not phase:
+            return f"{self.sizes_title()} · {self.mode_title()}"
+        size, access = self.phase_size(phase)
+        words = f"{size_text(size)} {_ACCESS.get(access or '', access or '')}"
+        return f"{words.strip()} {phase} · {self.mode_title()}"
+
+
+def split_phases(executions: list[dict]) -> list[str | None]:
+    """The phases that get a section each (write, then read), or ``[None]``
+    for a single section when only one IO phase has results."""
+    phases = [p for p in IO_PHASES if any(phase_of(e, p) for e in executions)]
+    return list(phases) if len(phases) > 1 else [None]
+
+
+def section_slug(shape: IoShape, phase: str | None) -> str:
+    """Anchor part of a section: the shape, plus the phase when split."""
+    return f"{shape.slug()}-{phase}" if phase else shape.slug()
 
 
 def io_shapes(executions: list[dict]) -> list[tuple[IoShape, list[dict]]]:
@@ -277,21 +302,31 @@ def latency_metric(key: str) -> Callable:
 class _Sweep:  # pylint: disable=too-many-instance-attributes
     """One IO section's executions and sweep layout."""
 
-    def __init__(self, ctx: GroupContext, shape: IoShape, executions: list[dict]):
+    def __init__(
+        self,
+        ctx: GroupContext,
+        shape: IoShape,
+        executions: list[dict],
+        phase: str | None = None,
+    ):
         self.ctx = ctx
         self.shape = shape
+        self.phase = phase
         self.executions = sort_executions(executions)
         self.ids = execution_ids(self.executions)
         coords = [e[K_COORDS] for e in self.executions]
         self.x, self.others = sweep_axes(coords, IO_DIMS)
         self.combos = sorted({self.combo(c) for c in coords}, key=none_last)
         self.parts = config_parts(len(self.combos))
-        self.phases = [
-            p for p in IO_PHASES if any(phase_of(e, p) for e in self.executions)
-        ]
-        self.anchor = ctx.anchor(shape.slug())
+        self.phases = (
+            [phase]
+            if phase
+            else [p for p in IO_PHASES if any(phase_of(e, p) for e in self.executions)]
+        )
+        self.anchor = ctx.anchor(section_slug(shape, phase))
         self.nodes = node_title(coords)
-        words = [shape.title(), self.nodes, _long_phases(self.executions)]
+        long_phases = _long_phases(self.executions, self.phases)
+        words = [shape.title(phase), self.nodes, long_phases]
         self.title = " · ".join(word for word in words if word)
         self.xlabel = dim_label(self.x, IO_DIMS)
         self.xtype = axis_type(c.get(self.x) for c in coords) if self.x else CATEGORY
@@ -321,10 +356,11 @@ class _Sweep:  # pylint: disable=too-many-instance-attributes
 
     def style(self, index: int, phase: str) -> tuple[str, bool | str]:
         """Colour and dash: phase colours for one combination, else one
-        categorical colour per combination with write dashed."""
+        categorical colour per combination; write is dashed beside read."""
+        dashed = phase == PHASE_WRITE and len(self.phases) > 1
         if len(self.combos) > 1:
-            return category_color(index), lap_dash(index, phase == PHASE_WRITE)
-        return model.PHASE_COLORS[phase], phase == PHASE_WRITE
+            return category_color(index), lap_dash(index, dashed)
+        return model.PHASE_COLORS[phase], dashed
 
     def name(self, combo: tuple, *words: str) -> str:
         """Series name: combination label plus words."""
@@ -823,12 +859,14 @@ def _fairness_row(sweep: _Sweep, execution: dict, domain: dict) -> list:
 
 
 def fairness_tables(sweep: _Sweep) -> list[Table]:
-    """Steady-window fairness: a table per live domain (write, then read),
-    one row per execution."""
+    """Steady-window fairness, collapsed on load: a table per live domain
+    (write, then read), one row per execution."""
     rows: dict[str, list] = {}
     order: dict[str, tuple] = {}
     for execution in sweep.executions:
         for domain in live_domains(execution, sweep.ctx.live_detail):
+            if not in_section(domain.get(K_PHASE), sweep.phase):
+                continue
             label = domain_label(domain)
             order.setdefault(label, domain_order(domain))
             rows.setdefault(label, []).append(_fairness_row(sweep, execution, domain))
@@ -847,6 +885,7 @@ def fairness_tables(sweep: _Sweep) -> list[Table]:
                     "the highest p99 is from the final per-service results.",
                     list(_FAIRNESS_COLUMNS),
                     domain_rows,
+                    collapsed=True,
                 ),
                 _FAIRNESS_NEW,
             ),
@@ -892,7 +931,11 @@ def _runs(sweep: _Sweep) -> list:
     for execution in sweep.executions:
         label = config_label(execution[K_COORDS], IO_DIMS)
         run = build_run(
-            sweep.ctx, sweep.anchor, (sweep.eid(execution), label), execution
+            sweep.ctx,
+            sweep.anchor,
+            (sweep.eid(execution), label),
+            execution,
+            sweep.phase,
         )
         if run:
             sweep.runs[id(execution)] = run.anchor
@@ -900,9 +943,14 @@ def _runs(sweep: _Sweep) -> list:
     return runs
 
 
-def build_section(ctx: GroupContext, shape: IoShape, executions: list[dict]) -> Section:
-    """The section of one group and shape."""
-    sweep = _Sweep(ctx, shape, executions)
+def build_section(
+    ctx: GroupContext,
+    shape: IoShape,
+    executions: list[dict],
+    phase: str | None = None,
+) -> Section:
+    """The section of one group and shape, limited to ``phase`` if given."""
+    sweep = _Sweep(ctx, shape, executions, phase)
     section = Section(
         anchor=sweep.anchor,
         title=sweep.title,
@@ -924,5 +972,9 @@ def build_section(ctx: GroupContext, shape: IoShape, executions: list[dict]) -> 
 
 
 def build_io_sections(ctx: GroupContext, executions: list[dict]) -> list[Section]:
-    """Every IO section of one group."""
-    return [build_section(ctx, shape, items) for shape, items in io_shapes(executions)]
+    """Every IO section of one group: per shape, write then read."""
+    return [
+        build_section(ctx, shape, items, phase)
+        for shape, items in io_shapes(executions)
+        for phase in split_phases(items)
+    ]
