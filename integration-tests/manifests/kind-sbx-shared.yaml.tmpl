@@ -30,6 +30,7 @@ nodes:
   - role: worker
     labels:
       storage-scale-test/target: "true"
+      storage-scale-test/pool: "a"
     extraMounts:
       - hostPath: @@SHARED_ROOT@@
         containerPath: /var/local/storage-scale-shared
@@ -37,6 +38,7 @@ nodes:
   - role: worker
     labels:
       storage-scale-test/target: "true"
+      storage-scale-test/pool: "b"
     extraMounts:
       - hostPath: @@SHARED_ROOT@@
         containerPath: /var/local/storage-scale-shared

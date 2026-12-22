@@ -1008,7 +1008,8 @@ TEST_DIRS=(["vendor-b/data:scale-test"]=1)       # claim data in vendor-b
   `kubectl get nodes --show-labels`; comma-separated equality labels are ANDed,
   for example `storage-scale-test/worker=true,storage-tier=lustre`, and
   `|`-separated parts are unioned, for example `nodeGroup=cpu|nodeGroup=gpu`
-  (`validate_env.sh` reports each part's node count). The tool adds no
+  (`validate_env.sh` warns about a part that matches no Ready node, and
+  `--verbose` prints every part's count). The tool adds no
   tolerations: worker Pods on a tainted selected node stay Pending.
 - Every selected node can mount every claim. Each `TEST_DIRS` path already
   exists and is writable by the configured positive UID/GID; `2000:2000` is an

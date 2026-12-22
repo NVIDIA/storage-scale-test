@@ -1540,3 +1540,152 @@ def test_unqualified_key_is_rejected_and_a_qualified_key_is_accepted():
         'KUBECTL_NAMESPACE=ns\ndeclare -A TEST_DIRS=(["scale-test:data"]=1)'
     )
     assert status == 0, output
+
+
+# --- union node selectors -----------------------------------------------------
+
+_WORKERS = ("sst-worker", "sst-worker2")
+_TEMPLATES = (
+    Path(__file__).parents[1] / "integration-tests" / "manifests" / "kind.yaml.tmpl",
+    Path(__file__).parents[1]
+    / "integration-tests"
+    / "manifests"
+    / "kind-sbx-shared.yaml.tmpl",
+)
+
+
+def _union_runtime(name, selector="kubectl"):
+    return SimpleNamespace(selector=selector, scenario=SimpleNamespace(name=name))
+
+
+@pytest.mark.parametrize("template", _TEMPLATES, ids=lambda path: path.name)
+def test_union_selector_parts_match_the_kind_worker_labels(template):
+    """Each union part matches the kind workers it is expected to match."""
+    workers = template.read_text(encoding="utf-8").split("- role: worker")[1:]
+    for union in _FILESYSTEM.KUBECTL_UNION_SELECTORS.values():
+        for part, count in union:
+            key, value = part.split("=")
+            label = f'{key}: "{value}"'
+            assert sum(label in worker for worker in workers) == count, label
+
+
+def test_only_the_union_scenarios_on_kubectl_get_a_union_selector():
+    """The disjoint and overlapping unions replace the fixture's target selector."""
+    env = _FILESYSTEM._kubectl_union_env
+    assert env(_union_runtime("baseline")) == (
+        "export KUBECTL_NODE_SELECTOR="
+        "'storage-scale-test/target=true|storage-scale-test/pool=a'\n"
+    )
+    assert env(_union_runtime("kubectl-multi-target")) == (
+        "export KUBECTL_NODE_SELECTOR="
+        "'storage-scale-test/pool=a|storage-scale-test/pool=b'\n"
+    )
+    assert env(_union_runtime("baseline", "ssh")) == ""
+    assert env(_union_runtime("kubectl-cancel")) == ""
+
+
+def _discovery(tmp_path, nodes, parts):
+    (tmp_path / "nodes.tsv").write_text(
+        "".join(f"{name}\tuid-{name}\tamd64\n" for name in nodes), encoding="utf-8"
+    )
+    (tmp_path / "nodes.tsv.parts").write_text(
+        "".join(f"{part}\t{name}\n" for part, name in parts), encoding="utf-8"
+    )
+    return tmp_path
+
+
+_TARGET = "storage-scale-test/target=true"
+_POOL_A = "storage-scale-test/pool=a"
+_POOL_B = "storage-scale-test/pool=b"
+
+
+def test_overlapping_union_counts_a_shared_node_once(tmp_path):
+    """Two parts match the first worker; discovery lists it once."""
+    fixture = _fixture(kubectl_nodes=_WORKERS)
+    parts = [(_TARGET, _WORKERS[0]), (_TARGET, _WORKERS[1]), (_POOL_A, _WORKERS[0])]
+    attempt = _discovery(tmp_path, _WORKERS, parts)
+    _FILESYSTEM._assert_kubectl_union_nodes(
+        fixture, _union_runtime("baseline"), attempt
+    )
+    for nodes, rows in (
+        ((_WORKERS[0], _WORKERS[0], _WORKERS[1]), parts),
+        (_WORKERS, parts[:2]),
+        (_WORKERS[:1], parts),
+    ):
+        attempt = _discovery(tmp_path, nodes, rows)
+        with pytest.raises(_Error, match="union node discovery"):
+            _FILESYSTEM._assert_kubectl_union_nodes(
+                fixture, _union_runtime("baseline"), attempt
+            )
+
+
+def test_disjoint_union_needs_both_parts(tmp_path):
+    """Each part contributes one worker; a missing parts record fails."""
+    fixture = _fixture(kubectl_nodes=_WORKERS)
+    runtime = _union_runtime("kubectl-multi-target")
+    parts = [(_POOL_A, _WORKERS[0]), (_POOL_B, _WORKERS[1])]
+    _FILESYSTEM._assert_kubectl_union_nodes(
+        fixture, runtime, _discovery(tmp_path, _WORKERS, parts)
+    )
+    (tmp_path / "nodes.tsv.parts").unlink()
+    with pytest.raises(_Error, match="missing union node discovery"):
+        _FILESYSTEM._assert_kubectl_union_nodes(fixture, runtime, tmp_path)
+    # Scenarios without a union are not checked.
+    _FILESYSTEM._assert_kubectl_union_nodes(
+        fixture, _union_runtime("kubectl-cancel"), tmp_path
+    )
+
+
+def _workers(result, cells):
+    (result / "executions").mkdir(parents=True, exist_ok=True)
+    for identity, nodes in cells.items():
+        (result / "executions" / f"{identity}.workers.tsv").write_text(
+            "".join(f"{name}\tpod\tuid\t10.0.0.1\n" for name in nodes),
+            encoding="utf-8",
+        )
+    return result
+
+
+def test_batch_workers_stay_on_distinct_selected_nodes(tmp_path):
+    """Every cell's workers are selected nodes, and one cell spans them all."""
+    fixture = _fixture(kubectl_nodes=_WORKERS)
+    good = {"0001": _WORKERS[:1], "0002": _WORKERS, "0003": _WORKERS[1:]}
+    _FILESYSTEM._assert_kubectl_workers_on_nodes(
+        fixture, _workers(tmp_path / "good", good)
+    )
+    for name, cells, message in (
+        ("dup", {"0002": (_WORKERS[0], _WORKERS[0])}, "off the selected"),
+        ("off", {"0002": (_WORKERS[0], "sst-control-plane")}, "off the selected"),
+        ("narrow", {"0001": _WORKERS[:1]}, "every selected node"),
+    ):
+        with pytest.raises(_Error, match=message):
+            _FILESYSTEM._assert_kubectl_workers_on_nodes(
+                fixture, _workers(tmp_path / name, cells)
+            )
+
+
+class _Pods:
+    """Answer the sequencer Pod listing with fixed node names."""
+
+    def __init__(self, nodes):
+        self.nodes = nodes
+        self.commands = []
+
+    def run(self, arguments, **_kwargs):
+        self.commands.append([str(item) for item in arguments])
+        return SimpleNamespace(returncode=0, stdout=self.nodes, stderr="")
+
+
+def test_sequencer_must_run_on_a_selected_node():
+    """The sequencer's union affinity must place it on a selected worker."""
+    fixture = _fixture(kubectl_nodes=_WORKERS)
+    cluster = _Pods(_WORKERS[1])
+    _FILESYSTEM._assert_sequencer_node(cluster, _CONFIG, fixture, "ns-one", _ATTEMPT)
+    command = cluster.commands[0]
+    assert command[command.index("-n") + 1] == "ns-one"
+    assert "app.kubernetes.io/component=sequencer" in command[command.index("-l") + 1]
+    for nodes in ("", "sst-control-plane", f"{_WORKERS[0]} sst-control-plane"):
+        with pytest.raises(_Error, match="sequencer Pods ran on"):
+            _FILESYSTEM._assert_sequencer_node(
+                _Pods(nodes), _CONFIG, fixture, "ns-one", _ATTEMPT
+            )

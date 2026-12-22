@@ -404,6 +404,11 @@ kubectl_validate_node_selector() {
         echo "Error: KUBECTL_NODE_SELECTOR is required" >&2
         return 1
     }
+    # read stops at a newline, which would silently drop the later parts.
+    [[ "$selector" != *$'\n'* ]] || {
+        echo "Error: KUBECTL_NODE_SELECTOR must be a single line" >&2
+        return 1
+    }
     local -A seen_parts=()
     local -a parts=()
     local part

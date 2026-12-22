@@ -810,6 +810,8 @@ _check_kubectl_worker_nodes() {
         for part in "${parts[@]}"; do
             part_count=$(cut -f1 "$nodes_path.parts" | grep -cxF -- "$part") || true
             validate_detail '    selector part %s: %s Ready node(s)\n' "$part" "$part_count"
+            [[ "$part_count" -gt 0 ]] \
+                || register_warning "Kubernetes worker selector part $part matched no Ready nodes"
         done
     fi
     _VALIDATE_KUBECTL_NODES="$node_count Ready $node_arch node"

@@ -249,6 +249,20 @@ def test_non_equality_or_ambiguous_selectors_are_rejected(selector):
     assert result.returncode != 0
 
 
+@pytest.mark.parametrize("selector", ("a=b|\\nc=d", "a=b\\n|c=d"))
+def test_multiline_selectors_fail_before_discovery_or_rendering(tmp_path, selector):
+    """[S-01] read stops at a newline, so a newline anywhere is refused."""
+    result = _run_bash(f"""
+        kubectl_run_observational() {{ echo QUERIED; }}
+        kubectl_discover_candidate_nodes $'{selector}' {str(tmp_path / "nodes.tsv")!r} \\
+            && echo DISCOVERED
+        kubectl_render_node_selector $'{selector}' && echo RENDERED
+    """)
+    assert result.stdout == ""
+    assert result.stderr.count("must be a single line") == 2
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_attempt_identity_and_stable_output_contracts():
     """Names are short while the independent ownership nonce is strong."""
     result = _run_bash("""

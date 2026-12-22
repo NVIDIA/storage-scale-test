@@ -128,6 +128,19 @@ REMOTE_BASE = "/mnt/storage-test/integration-regression"
 SSH_FAILURE_STAGING_BASE = "/tmp/storage-scale-test-integration-failure"
 KUBECTL_UTILITY_PREFIX = "storage-scale-test-utility"
 KUBECTL_TARGET_SELECTOR = "storage-scale-test/target=true"
+# The kind workers also carry pool=a (first) and pool=b (second). These
+# scenarios replace the target selector with a '|' union, listed as (part,
+# Ready nodes it matches): disjoint parts that must both contribute a node, and
+# overlapping parts whose shared node must be counted once.
+KUBECTL_POOL_A_SELECTOR = "storage-scale-test/pool=a"
+KUBECTL_POOL_B_SELECTOR = "storage-scale-test/pool=b"
+KUBECTL_UNION_SELECTORS = {
+    "baseline": ((KUBECTL_TARGET_SELECTOR, 2), (KUBECTL_POOL_A_SELECTOR, 1)),
+    "kubectl-multi-target": (
+        (KUBECTL_POOL_A_SELECTOR, 1),
+        (KUBECTL_POOL_B_SELECTOR, 1),
+    ),
+}
 KUBECTL_STORAGE_PVC = "storage-test-rwx"
 KUBECTL_STORAGE_MOUNT = "/mnt/storage-scale-test"
 KUBECTL_CONTROL_DIRECTORY = ".storage-scale-test"
@@ -2258,6 +2271,15 @@ printf 'scenario-owned\n' > {_shell(data_root + '/secondary/.integration-sentine
     _storage_utility_shell(runner, config, fixture, command, target=target)
 
 
+def _kubectl_union_env(runtime: ScenarioRuntime) -> str:
+    """Return the scenario's union KUBECTL_NODE_SELECTOR line, if it has one."""
+    union = KUBECTL_UNION_SELECTORS.get(runtime.scenario.name)
+    if runtime.selector != "kubectl" or not union:
+        return ""
+    selector = "|".join(part for part, _ in union)
+    return f"export KUBECTL_NODE_SELECTOR={_shell(selector)}\n"
+
+
 def _sync_step_runtime(
     runner: Any,
     config: Any,
@@ -2270,7 +2292,7 @@ def _sync_step_runtime(
     """Render and install one step's env and support files."""
     if runtime.selector == "kubectl":
         runtime.values["kubectl_result_base"] = result_base
-    extra_env = step.render_env(runtime.values)
+    extra_env = step.render_env(runtime.values) + _kubectl_union_env(runtime)
     if runtime.selector == "kubectl" and runtime.scenario.name in {
         "failure-resume",
         "mdtest-sweep",
@@ -3738,6 +3760,87 @@ def _assert_kubectl_ordered_workers(fixture: Fixture, result: Path) -> None:
         )
 
 
+def _assert_kubectl_union_nodes(
+    fixture: Fixture, runtime: ScenarioRuntime, attempt_dir: Path
+) -> None:
+    """Require a union's discovered nodes once each, and each part's share.
+
+    ``nodes.tsv`` must list every selected worker once; ``nodes.tsv.parts``
+    must record each part matching its expected number of nodes, so a node
+    two parts matched appears twice there but once in ``nodes.tsv``.
+    """
+    union = KUBECTL_UNION_SELECTORS.get(runtime.scenario.name)
+    if not union:
+        return
+    nodes_path = attempt_dir / "nodes.tsv"
+    parts_path = attempt_dir / "nodes.tsv.parts"
+    if not nodes_path.is_file() or not parts_path.is_file():
+        raise IntegrationTestError(f"missing union node discovery in {attempt_dir}")
+    names = [
+        line.split("\t")[0]
+        for line in nodes_path.read_text(encoding="utf-8").splitlines()
+    ]
+    rows = [
+        line.split("\t") for line in parts_path.read_text(encoding="utf-8").splitlines()
+    ]
+    shares = tuple(sum(row[0] == part for row in rows) for part, _ in union)
+    if (
+        names != sorted(fixture.kubectl_nodes)
+        or any(len(row) != 2 for row in rows)
+        or {row[1] for row in rows} != set(names)
+        or shares != tuple(count for _, count in union)
+        or len(rows) != sum(shares)
+    ):
+        raise IntegrationTestError(
+            f"union node discovery was nodes={names}, parts={rows}; expected "
+            f"nodes={sorted(fixture.kubectl_nodes)}, parts={union}"
+        )
+
+
+def _assert_kubectl_workers_on_nodes(fixture: Fixture, result: Path) -> None:
+    """Require every cell's workers on distinct selected nodes, one cell on all."""
+    spans = []
+    for path in sorted((result / "executions").glob("*.workers.tsv")):
+        nodes = [
+            line.split("\t")[0]
+            for line in path.read_text(encoding="utf-8").splitlines()
+        ]
+        if len(set(nodes)) != len(nodes) or not set(nodes) <= set(
+            fixture.kubectl_nodes
+        ):
+            raise IntegrationTestError(f"workers off the selected nodes: {path}")
+        spans.append(set(nodes))
+    if set(fixture.kubectl_nodes) not in spans:
+        raise IntegrationTestError(
+            f"no cell under {result} placed workers on every selected node"
+        )
+
+
+def _assert_sequencer_node(
+    runner: Any, config: Any, fixture: Fixture, namespace: str, attempt_id: str
+) -> None:
+    """Require the sequencer Pod to have run on a selected worker node."""
+    output = runner.run(
+        _kubectl(
+            config,
+            "-n",
+            namespace,
+            "get",
+            "pods",
+            "-l",
+            _attempt_selector(attempt_id, SEQUENCER_COMPONENT),
+            "-o",
+            "jsonpath={.items[*].spec.nodeName}",
+        ),
+        check=True,
+        timeout=30,
+    ).stdout.split()
+    if not output or not set(output) <= set(fixture.kubectl_nodes):
+        raise IntegrationTestError(
+            f"sequencer Pods ran on {output}, expected {fixture.kubectl_nodes}"
+        )
+
+
 def _kubectl_attempt_digest(result_root: Path, attempt_id: str) -> str:
     """Hash durable attempt metadata, excluding supplemental diagnostics."""
     attempt = result_root / "kubernetes" / "attempts" / attempt_id
@@ -4187,6 +4290,9 @@ def _kubectl_run_step(
     _assert_step_specials(runner, config, fixture, runtime, step, result)
     if {item.coordinate.nodes for item in step.executions} == {1, 2}:
         _assert_kubectl_ordered_workers(fixture, result)
+    _assert_kubectl_union_nodes(
+        fixture, runtime, result_root / "kubernetes" / "attempts" / attempt_id
+    )
     if "retained_data_dir" in step.exports:
         retained = _retained_path(result)
         runtime.values["retained_data_dir"] = _kubectl_logical_path(retained)
@@ -7856,6 +7962,7 @@ def _run_kubectl_multi_target(
     output = _mixed_batch_command(runner, config, fixture, runtime, start, log_dir)
     _, attempt_id = _kubectl_submission(output)
     _prove_sequencer(runner, config, namespaces, attempt_id, log_dir, timeout)
+    _assert_sequencer_node(runner, config, fixture, namespaces[0], attempt_id)
     final_status = _kubectl_wait_for_next_action(
         runner, config, runtime, Path(root), log_dir, "COLLECT", timeout
     )
@@ -7871,6 +7978,10 @@ def _run_kubectl_multi_target(
     )
     _kubectl_collect_result(runner, config, runtime, Path(root), log_dir)
     runtime.values["kubectl_collected"] = "1"
+    _assert_kubectl_union_nodes(
+        fixture, runtime, Path(root) / "kubernetes" / "attempts" / attempt_id
+    )
+    _assert_kubectl_workers_on_nodes(fixture, Path(root))
     _assert_no_owned_kubectl_objects(runner, config, namespaces)
     _assert_claim_run_trees(
         runner, config, fixture, runtime, targets, attempt_id, present=False

@@ -597,6 +597,46 @@ def test_a_union_selector_reports_each_part_count(tmp_path):
     ]
 
 
+@pytest.mark.parametrize(
+    ("parts", "warned"),
+    (
+        ("role=a\\tnode-1\\nrole=c\\tnode-1\\n", ["role=b"]),
+        ("role=a\\tnode-1\\nrole=b\\tnode-1\\nrole=c\\tnode-1\\n", []),
+    ),
+)
+def test_a_union_part_matching_no_nodes_is_a_warning(tmp_path, parts, warned):
+    """Without --verbose, each empty part is still reported; the run passes."""
+    result, errors, warnings = _run_registering(
+        tmp_path,
+        settings="KUBECTL_NODE_SELECTOR='role=a|role=b|role=c'",
+        VALIDATE_VERBOSE="",
+        FAKE_DISCOVERY_PARTS=parts,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert errors == []
+    assert warnings == [
+        f"Kubernetes worker selector part {part} matched no Ready nodes"
+        for part in warned
+    ]
+    assert "selector part" not in result.stdout
+
+
+def test_a_union_matching_no_nodes_still_fails(tmp_path):
+    """Per-part warnings never replace the error for an empty union."""
+    result, errors, warnings = _run_registering(
+        tmp_path,
+        settings="KUBECTL_NODE_SELECTOR='role=a|role=b'",
+        VALIDATE_VERBOSE="",
+        FAKE_DISCOVERY_ERROR="Error: Kubernetes selector matched no Ready nodes",
+    )
+    assert "RC:1" in result.stdout.splitlines()
+    assert errors == [
+        "Kubernetes worker selector validation failed:"
+        " Error: Kubernetes selector matched no Ready nodes"
+    ]
+    assert not [w for w in warnings if "selector part" in w]
+
+
 def test_an_explicit_namespace_in_the_keys_is_the_target_namespace(tmp_path):
     """A key that names its namespace overrides KUBECTL_NAMESPACE."""
     result, log = _run_prerequisites(
