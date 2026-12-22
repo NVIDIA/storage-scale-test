@@ -144,7 +144,7 @@ These requirements are driven by the primary use cases of an **NVIDIA Storage Sc
 | UC-8.3 | Removed: Markdown report output for elbencho filesystem results. | N/A |
 | UC-8.4 | Removed: Markdown report output for mdtest-elbencho metadata results. | N/A |
 | UC-8.5 | The tool shall support Markdown report output for netbench network results. | Yes |
-| UC-8.7 | Removed after v2.0.0: re-analysis from cached CSV/JSON intermediate data. Reports always read raw results. | N/A |
+| UC-8.7 | Removed after v2.0.0: re-analysis from cached CSV/JSON intermediate data. UC-8.13 covers rendering from a results document. | N/A |
 | UC-8.8 | The tool shall support filtering reports by node count, thread count, IO size, IO depth, or object size. | Yes |
 | UC-8.9 | Reporting shall clearly separate and label write vs. read results, sequential vs. random IO, and direct IO vs. buffered IO in all tables and plots. | Yes |
 | UC-8.10 | Plot colors shall use colorblind-accessible palettes. | Yes |
@@ -325,7 +325,7 @@ These requirements address the infrastructure and runtime constraints the tool m
 | RA-2.4 | Markdown output shall be supported for netbench network reports. | Yes |
 | RA-2.5 | Filesystem reporters shall parse raw results once into the versioned results document and render the text tables, PNG plots, live reports, and HTML report from it. | Yes |
 | RA-2.6 | Every filesystem report shall write `report.html` as one file. Its tables shall work offline; its only external reference shall be a pinned Chart.js URL with an integrity hash, and every document string shall be escaped. | Yes |
-| RA-2.7 | `--from-json` shall render all outputs from one or more results documents (any schema 1.x), with `--only-*` filters applied at render time and an output directory that is not an input. | Yes |
+| RA-2.7 | `--from-json` shall render all outputs from one or more results documents (schema 1.x or 2.x), with `--only-*` filters applied at render time and an output directory that is not an input. | Yes |
 | RA-2.8 | The HTML report shall pair sections whose sweeps differ in exactly one setting (IO mode, read-from path, storage target, test directory, file size, or file layout) into overlay comparisons, and a comparison file shall be able to force pairs. | Yes |
 | RA-2.9 | Figures and tables shall carry numbers and stable anchors naming their template, catalogued in user documentation. | Yes |
 
